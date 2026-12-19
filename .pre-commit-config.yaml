@@ -1,0 +1,34 @@
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks-staged
+        name: Gitleaks — staged-изменения
+        entry: task gitleaks:scan-staged
+        language: system
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true
+      - id: markdownlint
+        name: markdownlint-cli2 — Markdown
+        entry: sh hack/scripts/markdownlintw.sh --staged-files
+        language: system
+        files: '\.md$'
+        stages: [pre-commit]
+      - id: yamllint
+        name: yamllint — YAML
+        entry: yamllint --config-file .yamllint.yml --
+        language: system
+        types: [yaml]
+        stages: [pre-commit]
+      - id: shellcheck
+        name: ShellCheck — shell
+        entry: shellcheck --norc --
+        language: system
+        types: [shell]
+        stages: [pre-commit]
+      - id: shfmt
+        name: shfmt — форматирование shell
+        entry: shfmt -i 2 -d --
+        language: system
+        types: [shell]
+        stages: [pre-commit]

@@ -1,0 +1,16 @@
+version: '3'
+
+includes:
+  githooks:
+    taskfile: ./.tasks/githooks.yml
+    dir: '{{.ROOT_DIR}}'
+  gitleaks:
+    taskfile: ./.tasks/gitleaks.yml
+    dir: '{{.ROOT_DIR}}'
+
+tasks:
+  lint:
+    desc: Проверить OpenSpec и Markdown
+    cmds:
+      - npx --yes @fission-ai/openspec@2.3.0 validate --all
+      - sh hack/scripts/markdownlintw.sh README.md "openspec/**/*.md"

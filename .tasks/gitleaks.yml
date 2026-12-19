@@ -1,0 +1,77 @@
+version: '3'
+
+vars:
+  BREW_CMD: 'brew'
+  GITLEAKS_CMD: >-
+    gitleaks --config .gitleaks.toml --redact=100 --no-banner
+    --ignore-gitleaks-allow --log-level error --exit-code 3
+
+tasks:
+  brew-install:
+    desc: Установить Gitleaks через Homebrew
+    preconditions:
+      - sh: command -v {{.BREW_CMD}} >/dev/null 2>&1
+        msg: Сначала установите Homebrew.
+    cmds:
+      - '{{.BREW_CMD}} install gitleaks'
+
+  scan-staged:
+    aliases: [':secrets:staged']
+    desc: Проверить добавленные в индекс изменения на секреты
+    cmds:
+      - task: scan
+        vars:
+          SCAN_MODE: staged
+
+  scan-history:
+    aliases: [':secrets:history']
+    desc: Проверить историю Git от HEAD на секреты перед публикацией
+    preconditions:
+      - sh: test "$(git rev-parse --is-shallow-repository)" = false
+        msg: Для проверки истории нужна полная копия репозитория.
+      - sh: git rev-parse --verify --quiet HEAD >/dev/null
+        msg: В репозитории нет коммитов для проверки.
+    cmds:
+      - task: scan
+        vars:
+          SCAN_MODE: history
+
+  scan:
+    internal: true
+    cmds:
+      - |
+        if ! command -v gitleaks >/dev/null 2>&1; then
+          echo 'Gitleaks не найден в PATH. Установите его: task gitleaks:brew-install.' >&2
+          exit 1
+        fi
+        scratch=$(mktemp -d) || exit $?
+        trap 'rm -rf -- "$scratch"' EXIT
+        real_git=$(command -v git) || exit $?
+        cp hack/scripts/gitleaks-gitw.sh "$scratch/git" || exit $?
+        chmod +x "$scratch/git" || exit $?
+
+        case {{shellQuote .SCAN_MODE}} in
+          staged) set -- --staged ;;
+          history)
+            tip=$(git rev-parse --verify 'HEAD^{commit}') || exit $?
+            set -- "--log-opts=--full-history --root --diff-merges=first-parent $tip --"
+            ;;
+          *) exit 1 ;;
+        esac
+
+        code=0
+        PATH="$scratch:$PATH" GITLEAKS_REAL_GIT="$real_git" GITLEAKS_GIT_STATUS="$scratch/git.status" \
+          {{.GITLEAKS_CMD}} git "$@" . >"$scratch/scanner.log" 2>&1 || code=$?
+        if [ ! -f "$scratch/git.status" ] || [ "$(cat "$scratch/git.status")" != 0 ]; then
+          echo 'Gitleaks: не удалось получить патч Git; результат нельзя считать чистым.' >&2
+          exit 1
+        fi
+        if [ "$code" -eq 3 ]; then
+          echo 'Gitleaks: обнаружен возможный секрет; значение не выводится.' >&2
+          exit 3
+        fi
+        if [ "$code" -ne 0 ] || [ -s "$scratch/scanner.log" ]; then
+          echo 'Gitleaks: проверка не завершилась успешно; результат нельзя считать чистым.' >&2
+          exit 1
+        fi
+        echo 'Gitleaks: секреты не обнаружены.'
