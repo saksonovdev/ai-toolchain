@@ -1,0 +1,47 @@
+version: '3'
+
+tasks:
+  precommit-install:
+    aliases: [':hooks:install']
+    desc: Установить pre-commit-хук в текущем репозитории
+    vars:
+      PRECOMMIT_CMD:
+        sh: |
+          if command -v prek >/dev/null 2>&1; then
+            printf '%s' prek
+          elif command -v pre-commit >/dev/null 2>&1; then
+            printf '%s' pre-commit
+          fi
+    preconditions:
+      - sh: command -v gitleaks >/dev/null 2>&1
+        msg: Добавьте Gitleaks в PATH или запустите task gitleaks:brew-install.
+      - sh: test -n {{shellQuote .PRECOMMIT_CMD}}
+        msg: Установите prek или pre-commit.
+      - sh: test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"
+        msg: Запустите установку хука из корня Git-репозитория.
+    cmds:
+      - |
+        if git config --get core.hooksPath >/dev/null; then
+          echo 'Задан core.hooksPath. Подключите проверку вручную; задача не меняет настройки Git.' >&2
+          exit 1
+        fi
+        hook_path=$(git rev-parse --git-path hooks/pre-commit) || exit $?
+        if test -e "$hook_path" || test -L "$hook_path" ||
+          test -e "$hook_path.legacy" || test -L "$hook_path.legacy"; then
+          echo 'Хук pre-commit уже существует. Задача его не заменяет.' >&2
+          exit 1
+        fi
+        if git config --get-regexp '^hook\..*\.event$' '^pre-commit$' >/dev/null; then
+          echo 'В конфигурации Git уже зарегистрирован pre-commit.' >&2
+          exit 1
+        fi
+        runner={{shellQuote .PRECOMMIT_CMD}}
+        "$runner" validate-config .pre-commit-config.yaml || exit $?
+        set -- install --hook-type pre-commit
+        if [ "$runner" = prek ]; then
+          # gh:commit проверяет исполняемый файл, а не регистрацию в Git.
+          git_dir=$(git rev-parse --git-common-dir) || exit $?
+          set -- "$@" --git-dir "$git_dir"
+        fi
+        "$runner" "$@" || exit $?
+        test -x "$hook_path"

@@ -1,0 +1,34 @@
+name: ci
+
+"on":
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Проверить README и разметку Markdown
+        shell: bash
+        run: |
+          test -s README.md
+          test ! -L README.md
+          # Не загружать конфигурацию линтера и плагины из PR.
+          docs=$(mktemp -d)
+          git ls-files -z -- '*.md' | while IFS= read -r -d '' file; do
+            test -f "$file"
+            test ! -L "$file"
+            mkdir -p "$(dirname "$docs/$file")"
+            cp "./$file" "$docs/$file"
+          done
+          cd "$docs" || exit 1
+          npx --yes --ignore-scripts markdownlint-cli2@0.18.1 '**/*.md'
