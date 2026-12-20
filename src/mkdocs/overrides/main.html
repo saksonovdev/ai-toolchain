@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <style>
+    @media (max-width: 991.98px) {
+      .navbar .dropdown-item {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+  </style>
+{% endblock %}
+
+{% block site_name %}
+  <a class="navbar-brand" href="{{ nav.homepage.url|url }}">AI Toolchain</a>
+{% endblock %}
+
+{% block site_nav %}
+  <ul class="nav navbar-nav">
+    {% for item in nav if item != nav.homepage %}
+      {% if item.children %}
+        <li class="nav-item dropdown">
+          <a href="#" class="nav-link dropdown-toggle{% if item.active %} active{% endif %}"
+             role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ item.title }}</a>
+          <ul class="dropdown-menu">
+            {% for nav_item in item.children %}
+              {% include "nav-sub.html" %}
+            {% endfor %}
+          </ul>
+        </li>
+      {% else %}
+        <li class="nav-item">
+          <a href="{{ item.url|url }}" class="nav-link{% if item.active %} active" aria-current="page{% endif %}">{{ item.title }}</a>
+        </li>
+      {% endif %}
+    {% endfor %}
+  </ul>
+{% endblock %}
+
+{% block repo %}
+  {% if config.repo_url %}
+    <li class="nav-item">
+      <a href="{{ config.repo_url }}" class="nav-link" aria-label="Репозиторий на GitHub" title="Репозиторий на GitHub">
+        <i class="fa-brands fa-github" aria-hidden="true"></i>
+      </a>
+    </li>
+  {% endif %}
+{% endblock %}

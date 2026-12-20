@@ -1,0 +1,269 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+with patch.object(sys, "path", [str(HERE.parent / "scripts"), str(HERE), *sys.path]):
+    import gh_dispatch as gh
+    import local_config
+    from local_config import Failure
+    from test_gh_issues import BOT, Fixture, ISSUE, OTHER, PR, RESUMER, ROOT
+
+
+RUN = {"mode": "run", "repo_id": 10}
+STATUS = {"mode": "status"}
+BASE = "a" * 40
+TIP = "b" * 40
+MAIN = ROOT + "/branches/main"
+HEAD = "c" * 40
+
+
+class DispatchAPI(Fixture):
+    merge_tip = TIP
+
+    def send(self, method, path, payload, expected=200):
+        if path == "/graphql" and payload["query"] == gh.gh_pr.MERGED:
+            assert method == "POST"
+            assert payload["variables"] == {"owner": "example", "name": "work", "number": 8}
+            result = {"merged": True, "headRefOid": HEAD, "mergeCommit": {"oid": self.merge_tip}}
+            return {"data": {"repository": {"pullRequest": result}}}
+        return super().send(method, path, payload, expected)
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        self.mock(local_config, "require_checkout")
+        self.git = self.mock(gh, "git")
+        self.local = {"symbolic-ref": b"refs/heads/main\n", "rev-parse": (BASE + "\n").encode(),
+                      "status": b""}
+        self.git.side_effect = lambda cmd, *_: SimpleNamespace(returncode=0, stdout=self.local[cmd])
+        self.worker = self.mock(subprocess, "run")
+        self.worker.return_value.returncode = 0
+        self.reset_queue()
+
+    def reset_queue(self):
+        self.local["status"] = b""
+        self.local["rev-parse"] = (BASE + "\n").encode()
+        self.api = DispatchAPI()
+        self.api.issue["title"] = "untrusted --auto"
+        self.api.rocket(1)
+        self.api.resources[MAIN] = {"name": "main", "protected": True, "commit": {"sha": BASE}}
+        self.addCleanup(self.assertEqual, self.api.writes, [])
+
+    def mock(self, obj, name):
+        p = patch.object(obj, name)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def invoke(self, data):
+        return gh.run(self.api, "dispatch", data)
+
+    def merge(self):
+        self.api.issue.update(state="closed", state_reason="completed")
+        self.api.resources[MAIN]["commit"]["sha"] = TIP
+        self.local["rev-parse"] = (TIP + "\n").encode()
+        self.api.resources[f"{ROOT}/commits/{TIP}/pulls"] = [{"number": 8}]
+        repo = {"id": 10, "full_name": self.api.repo}
+        self.api.resources[PR].update(
+            state="closed", merged=True, merged_by=BOT,
+            head={"repo": repo, "ref": "ai/7", "sha": HEAD}, base={"repo": repo, "ref": "main"},
+        )
+
+    def test_strict_input(self):
+        self.assertEqual(gh.validate({}, 10), "preview")
+        ack = {"mode": "ack", "repo_id": 10, "attempt": "a" * 32, "confirmed": True}
+        for data in (None, [], {"mode": []}, {"mode": "other"}, {"mode": "run"},
+                     {"workflows": False}, {"mode": "preview", "repo_id": 11},
+                     {**STATUS, "repo_id": 10}, {**RUN, "repo_id": True},
+                     {**RUN, "repo_id": 11}, {**RUN, "issue": 7}, {**ack, "confirmed": 1},
+                     {**ack, "attempt": "../"}, {**ack, "workflows": True}):
+            with self.subTest(data=data), self.assertRaises(Failure):
+                self.invoke(data)
+        self.worker.assert_not_called()
+        self.assertFalse(Path(".local").exists())
+
+    def test_preview_on_dirty_checkout(self):
+        self.local["status"] = b" M file"
+        result = self.invoke({})
+        self.assertEqual(result, self.invoke({"mode": "preview"}))
+        self.assertEqual(result, self.invoke({"mode": "preview", "repo_id": 10}))
+        self.assertEqual(set(result), {"status", "repo_id", "issue", "snapshot"})
+        self.assertEqual((result["status"], result["issue"]), ("preview", 7))
+        self.assertRegex(result["snapshot"], "^[a-f0-9]{64}$")
+        self.git.assert_not_called()
+        self.worker.assert_not_called()
+        self.assertEqual(self.invoke(STATUS), {"repo_id": 10, "status": "idle"})
+
+    def test_empty_stale_paused_and_linked(self):
+        queue = self.api.resources[ROOT + "/issues?state=open"]
+        queue.clear()
+        empty = {"repo_id": 10, "status": "empty"}
+        self.assertEqual(self.invoke(RUN), empty)
+        queue.append(self.api.issue)
+        self.api.label("agent:paused", 2)
+        self.assertEqual(self.invoke(RUN), empty)
+        self.api.label("agent:paused", 3, remove=True)
+        self.assertEqual(self.invoke(RUN), empty)
+        self.api.label("agent:ready", 4)
+        self.api.links.update(totalCount=1, nodes=[
+            {"number": 8, "state": "OPEN", "repository": {"databaseId": 10}},
+        ])
+        self.assertEqual(self.invoke(RUN), empty)
+        self.worker.assert_not_called()
+
+    def test_queue_requires_both_delegated_signals_after_manual_unpause(self):
+        self.api.approvers = [{"github_id": "2", "permissions": ["approve-development"]},
+                              {"github_id": "4", "permissions": ["resume-development"]}]
+        self.api.label("agent:paused", 2)
+        self.api.label("agent:paused", 3, remove=True)
+        self.api.rocket(4, OTHER)
+        self.assertEqual(self.invoke(RUN)["status"], "empty")
+        self.api.rocket(5, RESUMER)
+        self.assertEqual(self.invoke({})["issue"], 7)
+        self.api.approvers.pop(0)
+        self.assertEqual(self.invoke(RUN)["status"], "empty")
+        self.worker.assert_not_called()
+
+    def test_lock_before_selection_and_first_eligible_only(self):
+        seen = []
+
+        def inspect(api, command, data):
+            if command == "queue":
+                with self.assertRaises(Failure):
+                    self.invoke({})
+                return [{"number": i} for i in (9, 7, 3)]
+            n = data["issue"]
+            seen.append(n)
+            return {"repo_id": 10, "issue": {"number": n, "id": 70}, "snapshot": "e" * 64,
+                    "admission": {"paused": n == 3, "fresh": ["rocket"]}, "linked": []}
+
+        with patch.object(gh.gh_issues, "run", side_effect=inspect):
+            self.assertEqual(self.invoke({})["issue"], 7)
+        self.assertEqual(seen, [3, 7])
+
+    def test_no_launch_on_uncertain_queue_or_unsafe_base(self):
+        for key in self.local:
+            with patch.dict(self.local, {key: b"unexpected"}), self.assertRaises(Failure):
+                self.invoke(RUN)
+        with patch.dict(self.api.resources[MAIN], protected=False), self.assertRaises(Failure):
+            self.invoke(RUN)
+        self.api.issue["comments"] = 1
+        with self.assertRaises(Failure):
+            self.invoke(RUN)
+        self.worker.assert_not_called()
+        self.assertEqual(self.invoke(STATUS)["status"], "idle")
+
+    def test_success_and_session_contract(self):
+        def worker(args, **options):
+            state = self.invoke(STATUS)
+            self.assertEqual(state["status"], "pending")
+            self.assertEqual(args[:4], ["opencode", "run", "--title", f"queue #7 {state['attempt']}"])
+            self.assertEqual(len(args), 5)
+            for field in ("issue", "snapshot", "repo_id", "base_sha"):
+                self.assertIn(f"{field}={state[field]}", args[-1])
+            for required in ("source=queue", "AGENTS.md", "независимое ревью", "указания",
+                             "approve-development", "resume-development", "Не меняй approvers",
+                             "После слияния обязательно", "только чтения", "все изменения",
+                             "с последнего релиза", "очередь", "открытые PR", "SemVer",
+                             "выпускать или подождать", "Не создавай теги", "не публикуй",
+                             "не выполняй ack", "ответе этой сессии"):
+                self.assertIn(required, args[-1])
+            self.assertNotIn("untrusted", str(args))
+            self.assertNotIn("GH_TOKEN", options["env"])
+            self.assertEqual(options["env"]["https_proxy"], "http://localhost:9999")
+            self.assertTrue(options["start_new_session"])
+            for stream in ("stdin", "stdout", "stderr"):
+                self.assertEqual(options[stream], subprocess.DEVNULL)
+            with self.assertRaises(Failure):
+                self.invoke({**RUN, "mode": "ack", "attempt": state["attempt"], "confirmed": True})
+            self.merge()
+            return SimpleNamespace(returncode=0)
+
+        self.worker.side_effect = worker
+        with patch.dict(os.environ, GH_TOKEN="untrusted", https_proxy="http://localhost:9999"):
+            result = self.invoke(RUN)
+        self.worker.assert_called_once()
+        self.assertEqual((result["status"], result["pr"]), ("completed", 8))
+        self.assertEqual(self.invoke(STATUS)["status"], "idle")
+
+    def test_interruption_blocks_until_exact_local_ack(self):
+        self.worker.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.invoke(RUN)
+        self.mock(self.api, "get")
+        self.mock(self.api, "pages")
+        state = self.invoke(STATUS)
+        self.assertEqual(self.invoke({}), state)
+        self.assertRegex(state["attempt"], "^[0-9a-f]{32}$")
+        ack = {**RUN, "mode": "ack", "confirmed": True, "attempt": state["attempt"]}
+        for data in (RUN, {**ack, "attempt": "0" * 32}, {**ack, "repo_id": 11}):
+            with self.assertRaises(Failure):
+                self.invoke(data)
+        self.assertEqual(self.invoke(ack)["status"], "acknowledged")
+        with self.assertRaises(Failure):
+            self.invoke(ack)
+        self.assertEqual(self.invoke(STATUS)["status"], "idle")
+        self.worker.assert_called_once()
+        self.api.get.assert_not_called()
+        self.api.pages.assert_not_called()
+
+    def test_journal_failure_prevents_launch(self):
+        with patch.object(gh.os, "fsync", side_effect=OSError), self.assertRaises(Failure):
+            self.invoke(RUN)
+        self.worker.assert_not_called()
+
+    def test_successful_exit_without_merge_stays_pending(self):
+        with self.assertRaises(Failure):
+            self.invoke(RUN)
+        self.worker.assert_called_once()
+        self.assertEqual(self.invoke(STATUS)["status"], "pending")
+
+    def test_unconfirmed_results_never_clear_attempt(self):
+        def worker(*args, **kwargs):
+            self.merge()
+            if case == "expired":
+                self.mock(self.api, "get").side_effect = Failure("expired credential")
+            elif case == "dirty":
+                self.local["status"] = b"?? file"
+            elif case == "wrong issue":
+                self.api.resources[ISSUE]["id"] = 71
+            elif case == "not completed":
+                self.api.issue["state_reason"] = "not_planned"
+            elif case == "wrong branch":
+                self.api.resources[PR]["head"]["ref"] = "ai/77"
+            elif case == "foreign":
+                self.api.resources[PR]["user"] = {"id": 57, "login": "other"}
+            elif case == "not merged":
+                self.api.resources[PR]["merged"] = False
+            elif case == "wrong merge":
+                self.api.merge_tip = BASE
+            elif case == "wrong head":
+                self.api.resources[PR]["head"]["sha"] = BASE
+            elif case == "missing binary":
+                raise OSError("private path")
+            return SimpleNamespace(returncode=int(case == "failed"))
+
+        self.worker.side_effect = worker
+        for case in ("failed", "dirty", "wrong issue", "not completed", "wrong branch",
+                     "foreign", "not merged", "wrong merge", "wrong head", "missing binary", "expired"):
+            with self.subTest(case=case):
+                self.reset_queue()
+                with self.assertRaises(Failure) as raised:
+                    self.invoke(RUN)
+                self.assertEqual(str(raised.exception), gh.PENDING)
+                state = self.invoke(STATUS)
+                self.assertEqual(state["status"], "pending")
+                self.invoke({**RUN, "mode": "ack", "confirmed": True, "attempt": state["attempt"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,14 @@
+version: '3'
+
+vars:
+  MARKDOWNLINT_CMD: 'sh hack/scripts/markdownlintw.sh'
+
+tasks:
+  lint:
+    aliases: [':docs:lint']
+    desc: Проверить файлы Markdown
+    cmds:
+      - >-
+        {{.MARKDOWNLINT_CMD}}
+        README.md AGENTS.md DECISIONS.md CONVENTIONS.md STYLE.md SKILLS.md MODELS.md
+        "src/content/**/*.md" "docs/**/*.md" "openspec/**/*.md" "hack/templates/**/*.md"

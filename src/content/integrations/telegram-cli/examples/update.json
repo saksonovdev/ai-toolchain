@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "result": [
+    {
+      "update_id": 1,
+      "message": {
+        "message_id": 1,
+        "chat": {"id": 100000001, "type": "private"},
+        "text": "/start telegram-demo"
+      }
+    }
+  ]
+}

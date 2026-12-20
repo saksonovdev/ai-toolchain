@@ -1,0 +1,8 @@
+version: '3'
+
+tasks:
+  docker:verify:
+    desc: Собрать учебный образ Docker и проверить его запуск
+    dir: '{{.TASKFILE_DIR}}/examples/hello'
+    cmds:
+      - sh ../../scripts/verify.sh

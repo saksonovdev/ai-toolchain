@@ -1,0 +1,177 @@
+version: '3'
+
+tasks:
+  check:
+    desc: Проверить доступность локального движка Docker и Buildx
+    cmds:
+      - task: local-docker
+        vars:
+          OPERATION: check
+
+  build-mkdocs:
+    desc: Собрать общий образ сайта ai-toolchain
+    cmds:
+      - task: local-docker
+        vars:
+          OPERATION: build
+
+  run-mkdocs:
+    desc: Запустить статический сайт ai-toolchain на http://127.0.0.1:8000
+    cmds:
+      - task: local-docker
+        vars:
+          OPERATION: run
+
+  dev-mkdocs:
+    desc: Запустить сайт ai-toolchain с автообновлением на http://127.0.0.1:8001
+    cmds:
+      - task: local-docker
+        vars:
+          OPERATION: dev
+
+  local-docker:
+    internal: true
+    silent: true
+    cmds:
+      - |
+        set -eu
+        fail() {
+          printf '%s\n' "$*" >&2
+          exit 1
+        }
+
+        operation={{shellQuote .OPERATION}}
+        if [ "${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${BUILDX_BUILDER+x}${BUILDKIT_HOST+x}" ]; then
+          fail 'Запустите задачу без DOCKER_HOST, DOCKER_CONTEXT, BUILDX_BUILDER и BUILDKIT_HOST.'
+        fi
+        command -v docker >/dev/null 2>&1 || fail 'Клиент Docker не найден.'
+
+        endpoint=$(docker context inspect --format '{{`{{.Endpoints.docker.Host}}`}}') ||
+          fail 'Не удалось определить активный контекст Docker.'
+        case "$endpoint" in
+          unix:///*) socket=${endpoint#unix://} ;;
+          *) fail 'Активный контекст Docker должен указывать на локальный Unix-сокет.' ;;
+        esac
+
+        [ -S "$socket" ] || fail 'Локальный сокет Docker недоступен.'
+        server=$(docker --host "$endpoint" version --format '{{`{{.Server.Version}}`}}') ||
+          fail 'Локальный движок Docker не отвечает.'
+        [ -n "$server" ] || fail 'Не получена версия локального движка Docker.'
+
+        image=ai-toolchain:site
+        dockerfile=src/mkdocs/Dockerfile
+        build_mkdocs() {
+          if [ "${BUILDX_CONFIG+x}" ]; then
+            fail 'Запустите сборку без BUILDX_CONFIG.'
+          fi
+          if [ -L .dockerignore ] || [ ! -f .dockerignore ]; then
+            fail 'Для сборки нужен обычный файл .dockerignore в корне репозитория, не символическая ссылка.'
+          fi
+          if [ -e "$dockerfile.dockerignore" ] || [ -L "$dockerfile.dockerignore" ]; then
+            fail "Файл $dockerfile.dockerignore переопределяет корневой .dockerignore. Уберите его перед сборкой."
+          fi
+          # Исключение .dockerignore для каталога открыло бы всё его содержимое.
+          exclude_all=no
+          while IFS= read -r rule || [ -n "$rule" ]; do
+            case "$rule" in
+              ''|'#'*) continue ;;
+              '**')
+                [ "$exclude_all" = no ] || fail 'В .dockerignore нужно одно начальное правило **.'
+                exclude_all=yes
+                continue
+                ;;
+              '!'*)
+                [ "$exclude_all" = yes ] || fail 'Первое правило .dockerignore должно быть **.'
+                path=${rule#!}
+                ;;
+              *) fail 'В .dockerignore допустимы только ** и исключения !путь без отступов.' ;;
+            esac
+            case "/$path/" in
+              *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-]*|*'//'*|*'/./'*|*'/../'*)
+                fail "В .dockerignore нужен точный относительный путь: $path."
+                ;;
+            esac
+            if [ -L "$path" ] || [ ! -f "$path" ]; then
+              fail "Разрешённый путь в .dockerignore должен быть обычным файлом: $path."
+            fi
+            while [ "${path%/*}" != "$path" ]; do
+              path=${path%/*}
+              [ ! -L "$path" ] || fail "Каталог разрешённого файла не должен быть символической ссылкой: $path."
+            done
+          done < .dockerignore
+          [ "$exclude_all" = yes ] || fail 'В .dockerignore отсутствует начальное правило **.'
+          # Стандартный сборщик привязан к явно указанному движку.
+          docker --host "$endpoint" buildx build --builder default --load \
+            --file "$dockerfile" --tag "$image" .
+        }
+
+        ensure_mkdocs_image() {
+          if ! docker --host "$endpoint" image inspect "$image" >/dev/null 2>&1; then
+            build_mkdocs
+          fi
+        }
+
+        readonly_bind() {
+          # --mount использует CSV; кавычки и запятые допустимы в пути к копии.
+          source=$(printf '%s' "$root/$1" | sed 's/"/""/g')
+          printf 'type=bind,"source=%s",target=/handbook/%s,readonly,bind-recursive=disabled' "$source" "$1"
+        }
+
+        supported_engine() {
+          # До Docker Engine 28 привязка к loopback не защищает от доступа из той же сети L2.
+          printf '%s\n' "$server" | LC_ALL=C awk -F '[.]' '
+            BEGIN {
+              number = "(0|[1-9][0-9]*)"
+              release = "^" number "\\." number "\\." number "$"
+            }
+            NR == 1 {
+              sub(/\+[[:alnum:]-]+(\.[[:alnum:]-]+)*$/, "")
+              sub(/-(ce|ee|rd|[0-9]+(ubuntu|debian)[0-9]+([.~][0-9]+)*)$/, "")
+              supported = ($0 ~ release && $1 + 0 >= 28)
+            }
+            END { exit !(NR == 1 && supported) }
+          '
+        }
+
+        case "$operation" in
+          check)
+            printf 'Docker Engine %s\n' "$server"
+            docker --host "$endpoint" buildx version || fail 'Buildx недоступен.'
+            ;;
+          build)
+            build_mkdocs
+            ;;
+          run)
+            supported_engine || fail 'Для запуска сайта нужен Docker Engine 28.0.0 или новее (стабильный выпуск).'
+            ensure_mkdocs_image
+            printf '%s\n' 'Сайт ai-toolchain: http://127.0.0.1:8000. Остановка: Ctrl+C.'
+            docker --host "$endpoint" run --rm --pull=never \
+              --read-only --tmpfs /tmp \
+              --publish 127.0.0.1:8000:8080 "$image"
+            ;;
+          dev)
+            supported_engine || fail 'Для запуска сайта нужен Docker Engine 28.0.0 или новее (стабильный выпуск).'
+            for path in src src/content src/mkdocs src/mkdocs/overrides; do
+              if [ -L "$path" ] || [ ! -d "$path" ]; then
+                fail "Для режима разработки нужен обычный каталог: $path."
+              fi
+            done
+            for path in src/mkdocs/mkdocs.yml src/mkdocs/hooks.py src/mkdocs/overrides/main.html; do
+              if [ -L "$path" ] || [ ! -f "$path" ]; then
+                fail "Для режима разработки нужен обычный файл: $path."
+              fi
+            done
+            root=$(pwd -P)
+            ensure_mkdocs_image
+            printf '%s\n' 'Режим разработки: http://127.0.0.1:8001. Остановка: Ctrl+C.'
+            docker --host "$endpoint" run --rm --pull=never --init \
+              --read-only --tmpfs /tmp \
+              --mount "$(readonly_bind src/content)" \
+              --mount "$(readonly_bind src/mkdocs/mkdocs.yml)" \
+              --mount "$(readonly_bind src/mkdocs/hooks.py)" \
+              --mount "$(readonly_bind src/mkdocs/overrides/main.html)" \
+              --publish 127.0.0.1:8001:8000 "$image" \
+              mkdocs serve --config-file src/mkdocs/mkdocs.yml --no-strict --dev-addr 0.0.0.0:8000
+            ;;
+          *) fail 'Неизвестная операция Docker.' ;;
+        esac

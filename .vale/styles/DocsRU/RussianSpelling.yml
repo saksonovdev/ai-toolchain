@@ -1,0 +1,10 @@
+extends: spelling
+message: "Проверьте написание «%s»."
+level: error
+custom: true
+dictionaries: [ru_RU]
+dicpath: config/dictionaries
+filters:
+  - '^[^А-Яа-яЁё]+$'
+ignore:
+  - docs-ru.txt
