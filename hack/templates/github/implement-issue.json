@@ -1,0 +1,11 @@
+{
+  "name": "ai-toolchain:implement-issue",
+  "trigger": {
+    "type": "every",
+    "every": "15 minutes"
+  },
+  "action": {
+    "type": "shell",
+    "command": "/bin/sh '/ABSOLUTE/TRUSTED/hack/scripts/dispatch-issue.sh' '/ABSOLUTE/WORK' REPOSITORY_ID preview"
+  }
+}

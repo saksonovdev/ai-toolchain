@@ -1,0 +1,106 @@
+version: '3'
+
+vars:
+  OPENSPEC_VERSION: '2.3.0'
+  OPENSPEC_CMD: 'npx --yes @fission-ai/openspec@{{.OPENSPEC_VERSION}}'
+
+tasks:
+  new:
+    desc: 'Создать каркас изменения (CHANGE=add-demo)'
+    requires: &change_required
+      vars: [CHANGE]
+    preconditions: &change_id_valid
+      - sh: >-
+          change_id={{shellQuote .CHANGE}};
+          case "$change_id" in
+            ""|archive|*[!a-z0-9-]*|-*|*-|*--*) exit 1 ;;
+          esac;
+          test "${#change_id}" -le 200
+        msg: 'Укажите CHANGE латиницей в kebab-case (до 200 символов, кроме archive).'
+    cmds:
+      - '{{.OPENSPEC_CMD}} new change -- {{shellQuote .CHANGE}}'
+
+  list-changes:
+    aliases: [list]
+    desc: Показать активные изменения OpenSpec
+    cmds:
+      - '{{.OPENSPEC_CMD}} list'
+
+  list-specs:
+    desc: Показать принятые спецификации
+    cmds:
+      - '{{.OPENSPEC_CMD}} list --specs'
+
+  status:
+    desc: 'Показать готовность артефактов изменения (CHANGE=add-demo)'
+    requires: *change_required
+    preconditions: *change_id_valid
+    cmds:
+      - '{{.OPENSPEC_CMD}} status --change {{shellQuote .CHANGE}}'
+
+  instructions:
+    desc: 'Показать инструкции для артефакта, реализации или архива (CHANGE=add-demo ARTIFACT=proposal)'
+    requires:
+      vars: [CHANGE, ARTIFACT]
+    preconditions: *change_id_valid
+    cmds:
+      - |
+        artifact_id={{shellQuote .ARTIFACT}}
+        case "$artifact_id" in
+          proposal|design|specs|tasks|apply|archive) ;;
+          *) echo "Укажите ARTIFACT: proposal, design, specs, tasks, apply или archive." >&2; exit 1 ;;
+        esac
+        {{.OPENSPEC_CMD}} instructions "$artifact_id" --change {{shellQuote .CHANGE}}
+
+  validate-all:
+    aliases: [validate]
+    desc: Проверить принятые спецификации и активные изменения OpenSpec
+    cmds:
+      - '{{.OPENSPEC_CMD}} validate --all'
+
+  validate-change:
+    desc: 'Строго проверить выбранное изменение (CHANGE=add-demo)'
+    requires: *change_required
+    preconditions: *change_id_valid
+    cmds:
+      - '{{.OPENSPEC_CMD}} validate --type change --strict --no-interactive -- {{shellQuote .CHANGE}}'
+
+  archive-change:
+    aliases: [archive]
+    desc: 'Обновить принятые спецификации и архивировать изменение (CHANGE=add-demo CONFIRM=archive)'
+    requires:
+      vars: [CHANGE, CONFIRM]
+    preconditions: *change_id_valid
+    cmds:
+      - |
+        test {{shellQuote .CONFIRM}} = archive || {
+          echo "Для архивации укажите CONFIRM=archive." >&2
+          exit 1
+        }
+        change_id={{shellQuote .CHANGE}}
+        test "$change_id" != archive && test -d "openspec/changes/$change_id" &&
+          test ! -L "openspec/changes/$change_id" || {
+          echo "Архивировать можно только активное изменение этого проекта." >&2
+          exit 1
+        }
+      - task: validate-change
+      - |
+        status=$({{.OPENSPEC_CMD}} status --change {{shellQuote .CHANGE}} --json) || exit $?
+        printf '%s\n' "$status" | node -e '
+          const { isComplete } = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+          if (isComplete !== true) {
+            console.error("Архивирование остановлено: сначала подготовьте все артефакты.")
+            process.exitCode = 1
+          }
+        '
+      - |
+        progress=$({{.OPENSPEC_CMD}} instructions apply --change {{shellQuote .CHANGE}} --json) || exit $?
+        printf '%s\n' "$progress" | node -e '
+          const { progress } = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+          if (!Number.isInteger(progress?.total) || progress.total < 1 ||
+              progress.complete !== progress.total || progress.remaining !== 0) {
+            console.error("Архивирование остановлено: сначала завершите и отметьте задачи изменения.")
+            process.exitCode = 1
+          }
+        '
+      - '{{.OPENSPEC_CMD}} archive --yes -- {{shellQuote .CHANGE}}'

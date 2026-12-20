@@ -1,0 +1,6 @@
+title = "Учебное правило для проверки Gitleaks через stdin"
+
+[[rules]]
+id = "training-marker"
+description = "Синтетический маркер"
+regex = '''\bTRAINING_FINDING\b'''

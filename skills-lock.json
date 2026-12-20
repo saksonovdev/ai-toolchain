@@ -1,0 +1,37 @@
+{
+  "skills": {
+    "grill-me": {
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "computedHash": "ab1acb9fbd9eaee03da254abb8a8de228d1e7a07475fe959da4a5eefa34ea4b9",
+      "ref": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "skillPath": "skills/productivity/grill-me/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "grilling": {
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "computedHash": "485451958784497cd4c4dbea13cb5bbb579da58fac0d0e45f3bcb310fab68ac7",
+      "ref": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "skillPath": "skills/productivity/grilling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "technical-writer": {
+      "commit": "f9a456bf34c297bd23fb234f410ec9b239ebed14",
+      "computedHash": "3889811857fdbc7669ca676a6b3f603d46feb96f583b634a85cf52bd69a0ad2d",
+      "ref": "f9a456bf34c297bd23fb234f410ec9b239ebed14",
+      "skillPath": "technical-writer/SKILL.md",
+      "source": "JayRHa/agent-skills",
+      "sourceType": "github"
+    },
+    "writing-clearly-and-concisely": {
+      "commit": "05fc4f0d2b97b7c042dd9949ad658568e4a1324e",
+      "computedHash": "435b361e25a4709cd61c14a820577e4533c1c7411224162771cbdf671670cf4a",
+      "ref": "05fc4f0d2b97b7c042dd9949ad658568e4a1324e",
+      "skillPath": "skills/writing-clearly-and-concisely/SKILL.md",
+      "source": "obra/the-elements-of-style",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

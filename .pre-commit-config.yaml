@@ -32,3 +32,9 @@ repos:
         language: system
         types: [shell]
         stages: [pre-commit]
+      - id: hadolint
+        name: Hadolint — Dockerfile
+        entry: hadolint --config .hadolint.yaml --
+        language: system
+        files: '(^|/)(Dockerfile(\.[^/]+)?|[^/]+\.Dockerfile)$'
+        stages: [pre-commit]

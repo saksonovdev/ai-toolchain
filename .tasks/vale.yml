@@ -1,0 +1,56 @@
+version: '3'
+
+vars:
+  DICTIONARY_REF: '79195b017e6d70151337856c59e7d13d311d6630'
+  DICTIONARY_DIR: '.vale/styles/config/dictionaries'
+  AFF_SHA256: '38ce7d4af78e211e9bafe4bf7e3d6a2c420591136cb738ec6648f8fdf6524cd7'
+  DIC_SHA256: 'f6047416a0204adbecf3a451b874ec8a97ee37e2cbc714466ef04d8dbcc0d6fc'
+  VALE_CMD: 'vale --no-global --config=.vale.ini'
+
+tasks:
+  install-dictionary:
+    aliases: [':prose:install-dictionary']
+    desc: Скачать закреплённый русский словарь Vale в текущий проект
+    cmds:
+      - |
+        set -eu
+        scratch=$(mktemp -d)
+        trap 'rm -rf -- "$scratch"' EXIT
+        for ext in aff dic; do
+          curl -q --proto '=https' -fsSL --max-time 60 \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/{{.DICTIONARY_REF}}/ru_RU/ru_RU.$ext" \
+            -o "$scratch/ru_RU.$ext"
+        done
+        (
+          cd "$scratch"
+          printf '%s  %s\n' '{{.AFF_SHA256}}' ru_RU.aff '{{.DIC_SHA256}}' ru_RU.dic |
+            shasum -a 256 -c
+        )
+        for dir in .vale .vale/styles .vale/styles/config '{{.DICTIONARY_DIR}}'; do
+          if [ -L "$dir" ]; then
+            echo 'Каталог словаря нельзя направлять через символическую ссылку.' >&2
+            exit 1
+          fi
+        done
+        mkdir -p '{{.DICTIONARY_DIR}}'
+        for ext in aff dic; do
+          if [ -L "{{.DICTIONARY_DIR}}/ru_RU.$ext" ] || [ -d "{{.DICTIONARY_DIR}}/ru_RU.$ext" ]; then
+            echo 'Файл словаря должен быть обычным файлом.' >&2
+            exit 1
+          fi
+        done
+        cp "$scratch/ru_RU.aff" "$scratch/ru_RU.dic" '{{.DICTIONARY_DIR}}/'
+
+  lint:
+    aliases: [':prose:lint']
+    desc: Проверить русскую орфографию в публичных Markdown-файлах
+    preconditions:
+      - sh: command -v vale >/dev/null 2>&1
+        msg: Установите Vale (например, brew install vale).
+      - sh: |
+          cd '{{.DICTIONARY_DIR}}' &&
+          printf '%s  %s\n' '{{.AFF_SHA256}}' ru_RU.aff '{{.DIC_SHA256}}' ru_RU.dic |
+            shasum -a 256 -c >/dev/null 2>&1
+        msg: Загрузите проверенный русский словарь командой task vale:install-dictionary.
+    cmds:
+      - '{{.VALE_CMD}} --glob="*.md" src/content'

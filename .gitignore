@@ -1,1 +1,8 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+/.agents/skills/*
+/.vale/styles/config/dictionaries/
 /.local/
+/hack/scripts/.venv/

@@ -1,0 +1,12 @@
+version: '3'
+
+tasks:
+  lint:
+    desc: Проверить синтаксис greet.sh
+    cmds:
+      - sh -n greet.sh
+
+  test:
+    desc: Проверить приветствие без имени и с именем из двух слов
+    cmds:
+      - sh check-greet.sh greet.sh

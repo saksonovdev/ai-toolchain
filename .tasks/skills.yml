@@ -1,0 +1,22 @@
+version: '3'
+
+vars:
+  SKILLS_VERSION: '1.10.0'
+  SKILLS_CMD: 'npx --yes skills@{{.SKILLS_VERSION}}'
+
+tasks:
+  install:
+    desc: Установить проектные скиллы OpenCode из lock-файла
+    cmds:
+      - '{{.SKILLS_CMD}} install --frozen-lockfile --agent opencode'
+
+  list:
+    desc: Показать скиллы, установленные для проекта
+    cmds:
+      - '{{.SKILLS_CMD}} list'
+
+  remove:
+    desc: Удалить локальные установки скиллов из lock-файла с подтверждением
+    interactive: true
+    cmds:
+      - 'node hack/scripts/skills-remove.mjs {{shellQuote .ROOT_DIR}}'

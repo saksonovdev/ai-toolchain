@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "tutorial_mcp": {
+        "type": "local",
+        "command": ["node", "scripts/demo-mcp.mjs"],
+        "protocol": "legacy",
+        "codemode": false,
+        "disabled": true
+      }
+    }
+  },
+  "permissions": [
+    { "action": "tutorial_mcp_check_label", "resource": "*", "effect": "ask" }
+  ]
+}

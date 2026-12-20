@@ -1,0 +1,110 @@
+version: '3'
+
+tasks:
+  connect-apps:
+    desc: Привязать приложения GitHub интерактивно или через переменные окружения
+    cmds:
+      - sh hack/scripts/gh-cli.sh connect-apps
+
+  status:
+    desc: Проверить привязку приложений GitHub и доступ к репозиторию
+    cmds:
+      - sh hack/scripts/gh-cli.sh status
+
+  approvers:
+    desc: Прочитать или заменить список участников, которые могут разрешить разработку
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh approvers
+
+  queue:
+    desc: Прочитать очередь задач GitHub
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh queue
+
+  dispatch:
+    desc: Просмотреть очередь, запустить одну задачу или сверить попытку запуска
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh dispatch
+
+  issue:
+    desc: Получить снимок задачи GitHub и обсуждений
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh issue
+
+  create-issue:
+    desc: Создать задачу GitHub по поручению владельца
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh create-issue
+
+  assign:
+    desc: Добавить develop исполнителем принятой задачи
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh assign
+
+  request-review:
+    desc: Запросить ревью своего PR у code-review
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh request-review
+
+  pause:
+    desc: Отметить задачу GitHub как приостановленную
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh pause
+
+  resume:
+    desc: Снять паузу после новых сигналов допуска
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh resume
+
+  commit:
+    desc: Создать локальный коммит от имени бота develop
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh commit
+
+  push:
+    desc: Опубликовать проверенный коммит в своей ветке ai/*
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh push
+
+  pr:
+    desc: Создать или обновить свой PR в main
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh pr
+
+  review:
+    desc: Опубликовать независимое ревью проверенного коммита PR
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh review
+
+  merge:
+    desc: Слить свой одобренный PR в main методом rebase
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh merge

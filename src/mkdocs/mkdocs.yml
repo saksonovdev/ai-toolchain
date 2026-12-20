@@ -1,0 +1,68 @@
+site_name: Руководство по работе с ИИ-агентом
+repo_url: https://github.com/saksonovdev/ai-toolchain
+edit_uri: ''
+docs_dir: ../content
+strict: true
+
+theme:
+  name: mkdocs
+  custom_dir: overrides
+  locale: ru
+  highlightjs: false
+
+plugins:
+  - search:
+      lang: ru
+
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    absolute_links: relative_to_docs
+
+hooks:
+  - hooks.py
+
+exclude_docs: |
+  !/quality/docker/examples/hello/.dockerignore
+
+nav:
+  - Главная: README.md
+  - Оглавление: INDEX.md
+  - Рабочее место:
+      - Подготовка рабочего места: foundation/README.md
+      - Выбор оборудования и платформы: foundation/platform/README.md
+      - Безопасность, данные и секреты: foundation/security/README.md
+      - Базовые CLI-инструменты: foundation/cli-tools/README.md
+      - Первый ответ в OpenCode CLI: workbench/opencode/README.md
+      - Локальные модели: models/README.md
+      - Выбор локальной модели: models/catalog/README.md
+      - Запуск модели в LM Studio: models/local-inference/README.md
+      - Подключение модели к OpenCode: models/first-local-answer/README.md
+      - Сетевой доступ для OpenCode: routing/README.md
+      - Установка Throne: routing/throne/README.md
+      - Настройка прокси в OpenCode: routing/opencode-proxy/README.md
+      - iTerm2: workbench/iterm2/README.md
+      - Zed: workbench/zed/README.md
+      - Внешний агент OpenCode через ACP: practical/acp/README.md
+      - Hex: workbench/hex/README.md
+      - Выбор подписки на облачную модель: practical/llm-subscriptions/README.md
+  - Репозиторий:
+      - Работа с ИИ-агентом: workbench/README.md
+      - Проектные инструкции для агента: workbench/project-instructions/README.md
+      - Первое изменение кода с агентом: workbench/first-change/README.md
+      - Первая задача Taskfile: quality/taskfile/README.md
+      - Локальные проверки: quality/README.md
+      - Линтеры: quality/linters/README.md
+      - Хуки и Gitleaks: quality/hooks/README.md
+      - Практика с OpenCode: practical/README.md
+      - Локальный инструмент MCP и проектный скилл: practical/mcp-skills/README.md
+      - Сборка в Docker: quality/docker/README.md
+      - Доступ к внешним источникам: integrations/README.md
+      - Чтение одной задачи GitHub: integrations/github-cli/README.md
+      - Чтение одного обновления Telegram: integrations/telegram-cli/README.md
