@@ -542,7 +542,10 @@ class GitHub:
                     raise Failure("Неполный ответ GitHub. Проверьте разбиение на страницы.")
                 if expected == 204:
                     return None
-                limit = (16 if page else 1) * 1024 * 1024
+                # Compare включает патчи файлов даже при проверке одного коммита.
+                comparison = method == "GET" and re.fullmatch(
+                    r"/repos/[^/]+/[^/]+/compare/main\.\.\.[0-9a-f]{40}", path)
+                limit = (16 if page or comparison else 1) * 1024 * 1024
                 data = response.read(limit + 1)
                 if isinstance(response.length, int) and response.length:
                     raise ValueError

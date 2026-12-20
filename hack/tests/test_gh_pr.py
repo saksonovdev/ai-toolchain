@@ -78,7 +78,7 @@ class Fixture:
             ROOT + "/git/ref/heads/ai/test": self.remote,
             ROOT + "/branches/main/protection": self.policy,
             ROOT + "/git/ref/pull/3/merge": self.test_ref,
-            ROOT + f"/commits/{TEST}": self.test_commit,
+            ROOT + f"/git/commits/{TEST}": self.test_commit,
             ROOT + f"/commits/{TEST}/check-runs?filter=latest&per_page=100": self.test_runs,
             ROOT + f"/commits/{TEST}/status?per_page=100": self.test_statuses,
             ROOT + f"/commits/{HEAD}/check-runs?filter=latest&per_page=100": self.runs,
