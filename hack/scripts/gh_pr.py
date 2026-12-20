@@ -414,7 +414,7 @@ def gates(api, data, journal):
     require(remote["ref"] == f"refs/{ref}" and remote["object"]["type"] == "commit")
     test_sha = sha(remote["object"]["sha"])
     require(test_sha not in (base, data["sha"]))
-    test = api.get(f"/repos/{api.repo}/commits/{test_sha}")
+    test = api.get(f"/repos/{api.repo}/git/commits/{test_sha}")
     require(test["sha"] == test_sha and [parent["sha"] for parent in test["parents"]] == [base, data["sha"]],
             "Тестовое слияние устарело. Обновите снимок PR.")
     test_checks, _ = checks(api, test_sha, pinned, test_merge=True)

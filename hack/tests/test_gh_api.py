@@ -126,6 +126,23 @@ class TransportTests(unittest.TestCase):
                 ]
                 self.api.pages(PATH)
 
+    def test_large_compare_only_with_bounded_complete_response(self):
+        path = "/repos/example/work/compare/main..." + "a" * 40
+        body = {"files": [{"patch": "x" * (1024 * 1024)}]}
+        reply = response(body)
+        self.http.getresponse.return_value = reply
+        self.assertEqual(self.api.get(path), body)
+        reply.read.assert_called_once_with(16 * 1024 * 1024 + 1)
+        for other in (PATH, path + "/status"):
+            with self.assertRaises(gh.Failure):
+                self.api.get(other)
+        reply.read.return_value = b" " * (16 * 1024 * 1024) + b"{}"
+        with self.assertRaises(gh.Failure):
+            self.api.get(path)
+        self.http.getresponse.return_value = response(body, link(2))
+        with self.assertRaises(gh.Failure):
+            self.api.get(path)
+
     def test_response_shape_and_truncated_body(self):
         truncated = response([])
         truncated.length = 2
