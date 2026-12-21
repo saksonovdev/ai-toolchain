@@ -41,7 +41,9 @@ def connection(host, *, context=None):
             if proxy:
                 conn.set_tunnel(host, 443)
             yield conn
-    except (OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException) as exc:
         if proxy:
-            raise Failure("Проверьте HTTPS_PROXY, HTTP_PROXY и доступ к API.") from None
+            failure = Failure("Проверьте HTTPS_PROXY, HTTP_PROXY и доступ к API.")
+            failure.transport_error = exc
+            raise failure from None
         raise

@@ -3,6 +3,8 @@
 import base64
 import contextlib
 import ctypes
+from email.utils import parsedate_to_datetime
+import errno
 import hmac
 import http.client
 import json
@@ -13,6 +15,7 @@ import re
 import resource
 import select
 import signal
+import socket
 import ssl
 import stat
 import subprocess
@@ -24,7 +27,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_config import Failure, Store, git
 from http_transport import connection
-from gh_api import API, Forbidden, RateLimited, Rejected
+from gh_api import API, Forbidden, RateLimited, Rejected, TemporaryFailure
 import gh_approvers
 
 
@@ -472,13 +475,35 @@ def app_jwt(app_id, pem):
     return (message + b"." + jwt_part(sign(pem, message))).decode("ascii")
 
 
+def retry_after(value):
+    if isinstance(value, str):
+        if re.fullmatch(r"[0-9]{1,10}", value):
+            return int(time.time()) + int(value)
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo:
+                return max(0, int(date.timestamp()))
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return None
+
+
+def retry_deadline(response):
+    deadline = retry_after(response.getheader("Retry-After")) or 0
+    reset = response.getheader("X-RateLimit-Reset")
+    if (response.getheader("X-RateLimit-Remaining") == "0"
+            and isinstance(reset, str) and re.fullmatch(r"[0-9]{1,10}", reset)):
+        deadline = max(deadline, int(reset))
+    return deadline
+
+
 def rate_limit_hint(response):
     if response.status not in (403, 429):
         return ""
     retry = response.getheader("Retry-After")
     exhausted = response.getheader("X-RateLimit-Remaining") == "0"
     has_delay = isinstance(retry, str) and re.fullmatch(r"[0-9]{1,10}", retry)
-    if response.status == 403 and not exhausted and not has_delay:
+    if response.status == 403 and not exhausted and retry_after(retry) is None:
         return ""
     hint = " Достигнут лимит запросов GitHub."
     if has_delay:
@@ -491,6 +516,12 @@ def rate_limit_hint(response):
             return hint
         return f"{hint} Сброс: {stamp}."
     return hint
+
+
+def temporary_network_error(exc):
+    return (isinstance(exc, (TimeoutError, ConnectionError, http.client.IncompleteRead))
+            or isinstance(exc, socket.gaierror) and exc.errno == socket.EAI_AGAIN
+            or isinstance(exc, OSError) and exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH))
 
 
 class GitHub:
@@ -526,7 +557,9 @@ class GitHub:
                     message = f"{step}: неожиданный HTTP {response.status} от GitHub."
                     hint = rate_limit_hint(response)
                     if hint:
-                        raise RateLimited(message + hint)
+                        raise RateLimited(message + hint, retry_deadline(response))
+                    if 500 <= response.status < 600:
+                        raise TemporaryFailure(message, retry_deadline(response))
                     if (method == "POST" and response.status == 403
                             and (path.endswith("/assignees") or path == "/graphql")):
                         reason = strict_json(response.read(4097))
@@ -561,7 +594,13 @@ class GitHub:
             if not isinstance(result, dict):
                 raise ValueError
             return result
-        except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        except Failure as exc:
+            if temporary_network_error(getattr(exc, "transport_error", None)):
+                raise TemporaryFailure(str(exc)) from None
+            raise
+        except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+            if temporary_network_error(exc):
+                raise TemporaryFailure(f"{step}: временная ошибка сети GitHub.") from None
             raise Failure(f"{step}: ошибка соединения или формата ответа GitHub.") from None
 
 

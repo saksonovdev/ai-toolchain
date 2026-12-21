@@ -19,7 +19,15 @@ class Rejected(Failure):
     """GitHub явно отклонил POST с HTTP 422."""
 
 
-class RateLimited(Failure):
+class TemporaryFailure(Failure):
+    """Срок для следующего чтения. Повтор записи требует отдельной сверки."""
+
+    def __init__(self, message, until=0):
+        super().__init__(message)
+        self.until = until
+
+
+class RateLimited(TemporaryFailure):
     """Готовая диагностика лимита без тела ответа и учётных данных."""
 
 

@@ -1,0 +1,176 @@
+"""Проверки восстановления без сети и доступа к рабочему журналу."""
+
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import local_config
+import recovery
+import workspace as ws
+from gh_api import TemporaryFailure
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.mock(local_config, "require_checkout")
+        self.now = self.mock(recovery.time, "time")
+        self.now.return_value = 100
+
+    def mock(self, module, name):
+        p = patch.object(module, name)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def test_outage_and_restart(self):
+        read = Mock(side_effect=[TemporaryFailure("сеть")] * 5 + ["ok", "ok"])
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as errors:
+            for index, delay in enumerate((900, 1800, 3600, 3600, 3600), 1):
+                deadline = self.now.return_value + delay
+                result = recovery.check("main", read)
+                self.assertEqual(result, dict(status="waiting", errors=index, until=deadline))
+                self.now.return_value = deadline - 1
+                self.assertEqual(recovery.check("main", read), result)
+                self.assertEqual(read.call_count, index)
+                self.now.return_value = deadline
+            for _ in range(2):
+                self.assertEqual(recovery.check("main", read), "ok")
+            self.assertEqual(len(errors.getvalue().splitlines()), 2)
+
+    def test_independent_locks_and_closed_list(self):
+        read = Mock(side_effect=TemporaryFailure("лимит", 5000))
+        with ws.Store("availability-main").locked():
+            with self.assertRaises(ws.Failure):
+                recovery.check("main", read)
+            self.assertEqual(recovery.check("issues", read)["until"], 5000)
+        self.assertEqual(recovery.check("main", lambda: "ok"), "ok")
+        with self.assertRaises(ws.Failure):
+            recovery.check("issues; run", read)
+        read.assert_called_once()
+
+    def test_transport(self):
+        client = object.__new__(ws.gh.GitHub)
+        client.tls = object()
+        with patch.object(ws.gh, "connection") as connect:
+            conn = connect.return_value.__enter__.return_value
+            response = conn.getresponse.return_value
+            for status, headers, deadline in (
+                (403, {}, None), (401, {}, None), (500, {}, 0),
+                (503, {"Retry-After": "1000"}, 1100),
+                (429, {"Retry-After": "Thu, 01 Jan 1970 01:00:00 GMT"}, 3600),
+                (403, {"Retry-After": "1200", "X-RateLimit-Remaining": "0",
+                       "X-RateLimit-Reset": "9000"}, 9000),
+            ):
+                response.status = status
+                response.getheader.side_effect = headers.get
+                with self.assertRaises(ws.Failure) as raised:
+                    client.call("тест", "GET", "/test", None)
+                self.assertEqual(getattr(raised.exception, "until", None), deadline)
+            conn.getresponse.side_effect = TimeoutError
+            with self.assertRaises(TemporaryFailure):
+                client.call("тест", "GET", "/test", None)
+
+    def test_diagnostics_only_read(self):
+        self.mock(ws, "local_main")
+        self.mock(ws, "binding").return_value = ({}, {})
+        api = self.mock(ws, "api")
+        read = self.mock(ws.flow.gh_issues, "run")
+        read.return_value = [{}]
+        with patch.dict(os.environ, CHECK="scheduler"), patch.object(os, "umask"):
+            with self.assertRaises(ws.Failure):
+                ws.main("diagnose")
+            api.assert_not_called()
+            os.environ["CHECK"] = "issues"
+            self.assertEqual(ws.main("diagnose"), {"issues": 1})
+            read.assert_called_once_with(api.return_value, "queue", {})
+            os.environ["CHECK"] = "main"
+            self.mock(ws, "verify").return_value = "abc"
+            self.assertEqual(ws.main("diagnose"), {"sha": "abc"})
+            self.assertFalse(ws.pending())
+
+    def attempt(self):
+        state = dict(status="pending", repo_id=ws.REPO_ID, issue=7, attempt="a" * 32,
+                     snapshot="b" * 64, base_sha="c" * 40)
+        store = ws.Store("github-dispatch")
+        with store.locked() as lock:
+            ws.flow.save(store, lock, None, state)
+            with self.assertRaises(ws.Failure):
+                ws.confirm_stop()
+        with patch.object(ws, "confirm") as confirm:
+            ws.confirm_stop()
+            confirm.assert_called_once_with(unittest.mock.ANY, "stopped-before-write " + state["attempt"])
+        return dict(state, retry=True)
+
+    def test_one_worker_even_after_lost_response(self):
+        attempt = self.attempt()
+        api = Mock(repo_id=ws.REPO_ID)
+        self.mock(ws.flow, "clean_main").return_value = attempt["base_sha"]
+        launches = []
+
+        def run():
+            ws.flow.handle(api, "implement-issue", {}, launch=launch, retry=lambda *_: 77)
+
+        def launch(active):
+            launches.append(active)
+            with self.assertRaises(ws.Failure):
+                run()
+            raise TimeoutError
+
+        for _ in range(2):
+            with self.assertRaises(ws.Failure):
+                run()
+        self.assertEqual(launches, [ws.pending()])
+        self.assertNotEqual(ws.pending()["attempt"], attempt["attempt"])
+        self.assertNotIn("retry", ws.pending())
+
+    def test_recheck(self):
+        attempt = self.attempt()
+        api = Mock(repo_id=ws.REPO_ID, approvers=[])
+        api.pages.return_value = []
+        self.mock(ws, "binding").return_value = ({}, {"repo_id": ws.REPO_ID})
+        self.mock(ws, "verify").return_value = attempt["base_sha"]
+        self.mock(ws, "retry_target")
+        view = dict(snapshot=attempt["snapshot"], linked=[], pulls=[],
+                    issue=dict(number=7, state="open", id=77))
+        read = self.mock(ws.flow.gh_issues, "run")
+        read.return_value = view
+        for paused, fresh, pause, resume in (
+                (True, ["rocket"], None, []), (False, [], None, []),
+                (False, ["rocket"], "now", [])):
+            view["admission"] = dict(paused=paused, fresh=fresh, pause_at=pause, fresh_resume=resume)
+            with self.assertRaises(ws.Failure):
+                ws.retry_issue(api, attempt, attempt["attempt"])
+        view["admission"]["fresh_resume"] = ["rocket"]
+        self.assertEqual(ws.retry_issue(api, attempt, attempt["attempt"]), 77)
+        for changed in (dict(snapshot="d" * 64), dict(pulls=[{}]), dict(linked=[8])):
+            read.return_value = dict(view, **changed)
+            with self.assertRaises(ws.Failure):
+                ws.retry_issue(api, attempt, attempt["attempt"])
+
+    def test_lost_notification_response(self):
+        state = {"enabled": True}
+        client = Mock()
+        client.pages.return_value = []
+        self.mock(ws.flow.gh_issues, "run").return_value = []
+        self.mock(ws, "pending").return_value = None
+        notify = self.mock(ws, "notify")
+        notify.side_effect = TimeoutError
+        saved = []
+        with self.assertRaises(TimeoutError):
+            ws.tick(client, state, "abc", lambda: saved.append(state.copy()))
+        self.assertEqual(saved, [{"enabled": True, "sending": "PlanAgent"}])
+        store = ws.Store("workspace")
+        with store.locked() as lock:
+            ws.flow.save(store, lock, None, dict(saved[0], root=str(ws.ROOT), repo_id=ws.REPO_ID))
+        with patch.object(ws, "ROLES", ()), patch.object(ws, "timer", return_value={"id": "t", "status": "active"}):
+            with self.assertRaises(ws.Failure):
+                ws.configure("tick", client, "abc")
+        notify.assert_called_once()

@@ -135,6 +135,12 @@ urllib.request.urlopen = fake
             self.assertFalse((trees / "ai-7/.local/config/github-dispatch").exists())
             with self.assertRaises(ws.Failure):
                 ws.launch(state, cfg)
+            ws.launch(state, cfg, reuse=True)
+            self.assertEqual(worker.call_count, 2)
+            (trees / "ai-7/changed").touch()
+            with self.assertRaises(ws.Failure):
+                ws.launch(state, cfg, reuse=True)
+            self.assertEqual(worker.call_count, 2)
             (root / "dirty").touch()
             with self.assertRaises(ws.Failure):
                 ws.local_main()

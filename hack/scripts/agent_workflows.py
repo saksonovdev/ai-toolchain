@@ -61,7 +61,8 @@ def read_state(store, repo_id):
             "Журнал относится к другой привязке GitHub. Проверьте его вручную.")
     if state == {"status": "idle", "repo_id": repo_id}:
         return None, previous
-    require(set(state) == {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+    require(set(state) - {"retry"} == {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+            and state.get("retry", True) is True
             and state["status"] == "pending"
             and number(state["issue"]) and hex_id(state["attempt"], 32)
             and hex_id(state["snapshot"], 64) and hex_id(state["base_sha"], 40),
@@ -219,7 +220,7 @@ def completed(api, state, issue_id):
     return target
 
 
-def handle(api, command, data, *, launch=None, refresh=None):
+def handle(api, command, data, *, launch=None, refresh=None, retry=None):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
@@ -234,12 +235,18 @@ def handle(api, command, data, *, launch=None, refresh=None):
                     "Нет такой активной попытки. Сверьте agent:attempt:status.")
             save(store, lock, previous, idle)
             return {**pending, "status": "acknowledged"}
-        if pending:
-            require(command == "select-issue", PENDING)
+        if pending and command == "select-issue":
             return pending
-        if command == "implement-issue":
-            base = clean_main(api)
-        selected, issue_id = select(api)
+        if retry:
+            require(command == "implement-issue" and pending and pending.get("retry"), PENDING)
+            issue_id = retry(api, pending)
+            base = pending["base_sha"]
+            selected = {"issue": pending["issue"], "snapshot": pending["snapshot"]}
+        else:
+            require(not pending, PENDING)
+            if command == "implement-issue":
+                base = clean_main(api)
+            selected, issue_id = select(api)
         if not selected:
             return {**idle, "status": "empty"}
         if command == "select-issue":

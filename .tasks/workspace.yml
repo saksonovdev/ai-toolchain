@@ -60,8 +60,23 @@ tasks:
 
   issue:run:
     desc: Выполнить один цикл разрешённой очереди из сессии Scheduler
+    env:
+      RETRY: '{{.RETRY | default ""}}'
     cmds:
       - sh hack/scripts/python-cli.sh workspace.py run
+
+  attempt:confirm-stop:
+    desc: Подтвердить завершение исполнителя до первой записи
+    interactive: true
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py confirm-stop
+
+  service:check:
+    desc: Проверить чтение main или списка issues без запуска разработки
+    env:
+      CHECK: '{{.CHECK | default ""}}'
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py diagnose
 
   attempt:acknowledge:
     desc: Подтвердить вручную сверенную попытку в основной копии
