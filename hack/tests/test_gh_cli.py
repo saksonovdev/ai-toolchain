@@ -399,7 +399,7 @@ class AgentRoutingTests(unittest.TestCase):
                 self.assertEqual(api.token, TOKEN)
 
     def test_local_modes_need_neither_keychain_nor_github(self):
-        for args in (["show-attempt", "20"], ["acknowledge-attempt", "20", "a" * 32, "confirm"]):
+        for args in (["attempt-status", "20"], ["acknowledge-attempt", "20", "a" * 32, "confirm"]):
             api = self.invoke(args, platform="linux")
             self.assertIsNone(api._client)
             self.assertIsNone(api.token)
@@ -560,10 +560,10 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
 
-            self.assertEqual(invoke("show-attempt"), state)
+            self.assertEqual(invoke("attempt-status"), state)
             reply = invoke("acknowledge-attempt", state["attempt"], "confirm")
             self.assertEqual(reply["status"], "acknowledged")
-            self.assertEqual(invoke("show-attempt")["status"], "idle")
+            self.assertEqual(invoke("attempt-status")["status"], "idle")
             self.assertEqual(store.snapshot()[0], {"status": "idle", "repo_id": 20})
             self.assertFalse((Path(trusted) / ".local").exists())
 

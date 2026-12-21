@@ -13,10 +13,10 @@ from gh_issues import number, require
 from local_config import Failure, Store, git, storage_errors
 
 
-LOCAL = ("show-attempt", "acknowledge-attempt")
+LOCAL = ("attempt-status", "acknowledge-attempt")
 COMMANDS = ("verify-checkouts", "select-issue", "implement-issue", *LOCAL)
-PENDING = ("Исход запуска не подтверждён. Проверьте agent:show-attempt, сессию, GitHub "
-           "и рабочую копию. После сверки используйте agent:acknowledge-attempt.")
+PENDING = ("Исход запуска не подтверждён. Проверьте agent:attempt:status, сессию, GitHub "
+           "и рабочую копию. После сверки используйте agent:attempt:acknowledge.")
 
 
 def hex_id(value, size):
@@ -161,8 +161,8 @@ resume-development, оба строго позже последней паузы
 допуска или неопределённости остановись по AGENTS.md. Не раскрывай секреты.
 Не включай авторазрешения, не обходи проверки и не запрашивай дополнительных прав.
 Не меняй расписание и журнал. Из команд agent:* разрешена только
-agent:verify-checkouts из доверенной копии. Не вызывай agent:implement-issue
-или agent:acknowledge-attempt, в том числе через CLI.
+agent:checkout:verify из доверенной копии. Не вызывай agent:issue:implement
+или agent:attempt:acknowledge, в том числе через CLI.
 После допуска вызови task gh:assign. После создания или обновления PR вызови
 task gh:request-review. Перед каждым назначением проверь свежий снимок и обсуждения.
 После записи обнови снимок. labeled — резервная метка, не назначение и не допуск.
@@ -223,13 +223,13 @@ def handle(api, command, data):
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
     store = Store("github-dispatch")
     idle = {"status": "idle", "repo_id": api.repo_id}
-    if command == "show-attempt":
+    if command == "attempt-status":
         return read_state(store, api.repo_id)[0] or idle
     with store.locked() as lock:
         pending, previous = read_state(store, api.repo_id)
         if command == "acknowledge-attempt":
             require(pending and pending["attempt"] == data["attempt"],
-                    "Нет такой активной попытки. Сверьте agent:show-attempt.")
+                    "Нет такой активной попытки. Сверьте agent:attempt:status.")
             save(store, lock, previous, idle)
             return {**pending, "status": "acknowledged"}
         if pending:

@@ -17,7 +17,7 @@ with patch.object(sys, "path", [str(HERE.parent / "scripts"), str(HERE), *sys.pa
 
 RUN = {"command": "implement-issue", "repo_id": 10}
 CHECK = {"command": "verify-checkouts", "repo_id": 10}
-STATUS = {"command": "show-attempt", "repo_id": 10}
+STATUS = {"command": "attempt-status", "repo_id": 10}
 SELECT = {"command": "select-issue", "repo_id": 10}
 BASE = "a" * 40
 TIP = "b" * 40
@@ -219,8 +219,8 @@ class DispatchTests(unittest.TestCase):
                              "После слияния обязательно", "только чтения", "все изменения",
                              "с последнего релиза", "очередь", "открытые PR", "SemVer",
                              "выпускать или подождать", "Не создавай теги", "не публикуй",
-                             "разрешена только\nagent:verify-checkouts из доверенной копии",
-                             "Не вызывай agent:implement-issue\nили agent:acknowledge-attempt",
+                             "разрешена только\nagent:checkout:verify из доверенной копии",
+                             "Не вызывай agent:issue:implement\nили agent:attempt:acknowledge",
                              "ответе этой сессии"):
                 self.assertIn(required, args[-1])
             self.assertNotIn("untrusted", str(args))
