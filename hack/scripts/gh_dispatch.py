@@ -110,13 +110,16 @@ def check_main(api):
             roots.append(Path(os.fsdecode(fields[0][len(b"worktree "):])))
     require(len(roots) == 1, "Нужно ровно одно рабочее дерево ветки main.")
     main = roots[0]
+    trusted = Path(__file__).resolve().parents[2]
+    with storage_errors():
+        require(not main.samefile(trusted), "Укажите отдельную доверенную копию CLI.")
     common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
     current = git(*common)
     linked = git("-C", str(main), *common)
     require(current.returncode == linked.returncode == 0 and current.stdout == linked.stdout,
             "Проверьте связь рабочего дерева main с текущим репозиторием.")
     verify_checkout(sha, main)
-    verify_checkout(sha, Path(__file__).resolve().parents[2])
+    verify_checkout(sha, trusted)
     return {"status": "clean", "repo_id": api.repo_id, "sha": sha}
 
 

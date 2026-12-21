@@ -115,6 +115,12 @@ class DispatchTests(unittest.TestCase):
         self.git.side_effect = result
         store = self.mock(gh, "Store")
         queue = self.mock(gh, "select")
+        same = self.mock(Path, "samefile")
+        same.return_value = True
+        with self.assertRaisesRegex(Failure, "отдельную доверенную"):
+            self.invoke(CHECK)
+        same.assert_called_once_with(Path(trusted))
+        same.return_value = False
         self.assertEqual(self.invoke(CHECK), {"status": "clean", "repo_id": 10, "sha": BASE})
         for key in values:
             with self.subTest(key=key), patch.dict(values, {key: b"unexpected"}), self.assertRaises(Failure):

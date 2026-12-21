@@ -30,7 +30,15 @@ tasks:
     interactive: true
     silent: true
     cmds:
-      - sh hack/scripts/gh-cli.sh dispatch
+      - |
+        {{if eq .CLI_ARGS "check-main"}}
+        exec sh "$PWD/hack/scripts/dispatch-issue.sh" \
+          "${GH_CHECK_MAIN_WORK:?}" "${GH_CHECK_MAIN_ID:?}" check-main
+        {{else if .CLI_ARGS}}
+        exit 2
+        {{else}}
+        exec sh hack/scripts/gh-cli.sh dispatch
+        {{end}}
 
   issue:
     desc: Получить снимок задачи GitHub и обсуждений
