@@ -1,0 +1,70 @@
+version: '3'
+
+tasks:
+  environment:check:
+    desc: Проверить зависимости и чистоту основной копии на Mac
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py doctor
+
+  environment:install:
+    desc: Подготовить каталог деревьев, скиллы и Git-хук без замены существующих
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py install
+
+  apps:connect:
+    desc: Подключить обе GitHub Apps или проверить существующую привязку
+    interactive: true
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py connect
+
+  checkout:verify:
+    desc: Проверить GitHub, main, журнал и выбор задачи без запуска
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py verify
+
+  agents:setup:
+    desc: Подготовить три локальные сессии OpenCode
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py sessions
+
+  automation:setup:
+    desc: Создать таймер наблюдения без допуска к запуску исполнителя
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py monitor
+
+  environment:bootstrap:
+    desc: Настроить один клон с нуля до режима наблюдения
+    interactive: true
+    cmds:
+      - task: environment:install
+      - task: apps:connect
+      - task: checkout:verify
+      - task: agents:setup
+      - task: automation:setup
+
+  automation:status:
+    desc: Показать состояние сессий, таймера и журнала
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py status
+
+  automation:start:
+    desc: Разрешить запуск задач после передачи очереди с прежней машины
+    interactive: true
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py start
+
+  automation:stop:
+    desc: Запретить новые запуски и приостановить таймер
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py stop
+
+  issue:run:
+    desc: Выполнить один цикл разрешённой очереди из сессии Scheduler
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py run
+
+  attempt:acknowledge:
+    desc: Подтвердить вручную сверенную попытку в основной копии
+    interactive: true
+    cmds:
+      - sh hack/scripts/python-cli.sh workspace.py acknowledge

@@ -1,6 +1,9 @@
 version: '3'
 
 includes:
+  workspace:
+    taskfile: ./.tasks/workspace.yml
+    dir: '{{.ROOT_DIR}}'
   agent:
     taskfile: ./.tasks/agents.yml
     dir: '{{.ROOT_DIR}}'
