@@ -275,6 +275,42 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(len(self.api.reviews), 1)
         self.assertEqual(len(self.api.runs), 1)
 
+    def test_resume_once_per_prepared_review(self):
+        payload = self.review_setup()
+        self.replace(rc.flow, "protected_main").return_value = BASE
+        self.replace(rc.gh_issues, "run").return_value = self.view
+        session = dict(id="ses_test", title="queue #7 " + ATTEMPT["attempt"], time={},
+                       location=dict(directory=str(self.target)))
+        deliveries = []
+
+        def oc(method, path, body=None):
+            if method == "get":
+                return {} if path.endswith("/active") else [session]
+            deliveries.append(body["text"])
+
+        def resume():
+            return rc.resume(self.api, ATTEMPT, {}, BASE, oc)
+
+        self.assertEqual(resume(), "independent-review")
+        with self.operations() as ops:
+            payload["generation"] = ops.state["generation"]
+        with rc.directory(self.target):
+            rc.read_view.side_effect = [self.view, rc.Failure("Сбой чтения")]
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+            rc.read_view.side_effect = None
+        self.assertEqual(resume(), "independent-review")
+        self.assertEqual(resume(), "waiting-worker")
+        self.assertEqual(len(deliveries), 2)
+        with self.operations() as ops:
+            generation = ops.state["generation"]
+        self.assertNotEqual(payload["generation"], generation)
+        self.assertIn("generation=" + generation, deliveries[-1])
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+            self.assertFalse(self.api.writes)
+            rc.guarded_write(self.api, "review", dict(payload, generation=generation), rc.gh_pr.run)
+        self.assertEqual(len(self.api.reviews), 1)
+
     def test_check_without_review_needs_independent_review(self):
         payload = self.review_setup()
         self.api.lose = "/repos/example/work/check-runs"

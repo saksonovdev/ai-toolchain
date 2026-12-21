@@ -453,8 +453,11 @@ def resume(api, attempt, cfg, base, oc):
         step = choose(api, ops, view, base, journal)
         if step in ("confirmed", "waiting-ci"):
             return step
+        # Подготовка нового отзыва меняет журнал до первого видимого на GitHub эффекта.
+        review = journal.latest(view["linked"][0]) if view["linked"] else None
+        prepared = review["attempt"] if review and review["status"] == "prepared" else None
         key = digest([session, attempt["attempt"], step, base, view["snapshot"],
-                      _git("rev-parse", "HEAD"), len(ops.state["done"])])
+                      _git("rev-parse", "HEAD"), len(ops.state["done"]), prepared])
         if ops.state.get("sent") == key:
             return "waiting-worker"
         require(flow.protected_main(api) == base and gh_issues.run(
