@@ -77,6 +77,19 @@ urllib.request.urlopen = fake
         with self.assertRaises(ws.Failure):
             ws.timer(self.state, create=True)
 
+    def test_legacy_action_migration(self):
+        ws.sessions(self.state, Mock())
+        item = ws.timer(self.state, create=True)
+        item["action"] = ws.action(legacy=True)
+        with patch.object(sys, "stderr") as warnings:
+            ws.timer(self.state)
+            self.assertTrue(warnings.write.called)
+        item["action"]["command"] += " "
+        with self.assertRaises(ws.Failure):
+            ws.timer(self.state)
+        item["action"] = ws.action()
+        self.assertEqual(ws.timer(self.state)["id"], self.state["timer"])
+
     @patch.object(ws.flow.gh_issues, "run", return_value=[{"number": 7}])
     @patch.object(ws.flow, "select", return_value=({"issue": 7}, 12))
     @patch.object(ws, "pending")

@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +115,11 @@ def oc(method, path, body=None):
         if method == "get":
             raise gh.TemporaryFailure("Истёк срок чтения OpenCode API.") from None
         raise Failure("Сверьте результат операции OpenCode до повтора.") from None
+    if (method == "get" and result.returncode
+            and re.fullmatch(rb"(?:error: )?(?:connect )?(?:connection refused|ECONNREFUSED|"
+                             rb"ECONNRESET|ETIMEDOUT)(?: (?:127\.0\.0\.1|localhost):[0-9]+)?",
+                             result.stderr.strip(), re.I)):
+        raise gh.TemporaryFailure("Временная ошибка соединения с OpenCode.")
     require(result.returncode == 0, "Проверьте OpenCode API и состояние операции до повтора.")
     response = json.loads(result.stdout)
     require("data" in response, "OpenCode не подтвердил операцию. Сверьте сессии и таймер.")
@@ -141,7 +147,8 @@ def sessions(state, save):
         save()
 
 
-BRANCH_CHECK = """import json, sys, urllib.request
+BRANCH_CHECK = Path(__file__).with_name("branch-check.py").read_text()
+LEGACY_CHECK = """import json, sys, urllib.request
 url = 'https://api.github.com/repos/saksonovdev/ai-toolchain/branches/main'
 with urllib.request.urlopen(url, timeout=20) as response:
     if response.url != url:
@@ -153,11 +160,11 @@ if (branch['name'] != 'main' or branch['protected'] is not True
 """
 
 
-def action():
+def action(legacy=False):
     # Код проверки хранится в самом таймере, вне проверяемого дерева.
     command = ("set -eu\ncd " + shlex.quote(str(ROOT)) + "\n"
                'head=$(/usr/bin/git rev-parse --verify HEAD)\n'
-               '/usr/bin/python3 -I -S -c ' + shlex.quote(BRANCH_CHECK) + ' "$head"\n'
+               '/usr/bin/python3 -I -S -c ' + shlex.quote(LEGACY_CHECK if legacy else BRANCH_CHECK) + ' "$head"\n'
                'test "$(/usr/bin/git symbolic-ref HEAD)" = refs/heads/main\n'
                'dirty=$(/usr/bin/git -c core.fsmonitor=false status --porcelain -uall)\n'
                'test -z "$dirty"\n'
@@ -175,9 +182,12 @@ def timer(state, create=False):
         state["timer"] = entries[0]["id"]
     require(len(entries) == 1, "Нужен ровно один таймер. Сверьте OpenCode Automations.")
     item = entries[0]
+    legacy = item["action"] == action(legacy=True)
     require(item["id"] == state.get("timer") and item["sessionID"] == state["Scheduler"]
-            and item["directory"] == str(ROOT) and item["action"] == action()
+            and item["directory"] == str(ROOT) and (legacy or item["action"] == action())
             and item["trigger"] == TRIGGER, "Изменились каталог, сессия или команда таймера.")
+    if legacy:
+        print("Обновите действие таймера по docs/WORKSPACE.md для ожидания до входа в CLI.", file=sys.stderr)
     return item
 
 
@@ -258,7 +268,7 @@ def tick(client, state, sha, save=lambda: None):
                    and r["published_at"] for r in client.pages(root + "/releases"))
     attempt = pending()
     retry = attempt and attempt.get("retry") and state["enabled"]
-    if retry:
+    if retry and state.get("retry_sent") != attempt["attempt"]:
         retry_issue(client, attempt, attempt["attempt"])
     selected = not attempt and state["enabled"] and issues and flow.select(client)[0]
 
@@ -433,6 +443,17 @@ def main(command):
         return configure(command, None, sha)
     if command == "tick":
         return recovery.check("scheduler", lambda: online(command, cfg, record, sha))
+    if command == "run" and os.environ.get("RETRY"):
+        expected = os.environ["RETRY"]
+        require(flow.hex_id(expected, 32))
+        while True:
+            attempt = pending()
+            require(attempt and attempt.get("retry") and attempt["attempt"] == expected
+                    and attempt["base_sha"] == sha == local_main() and binding() == (cfg, record), flow.PENDING)
+            result = recovery.check("retry", lambda: online(command, cfg, record, sha))
+            if result["status"] != "waiting":
+                return result
+            time.sleep(max(0, result["until"] - time.time()))
     return online(command, cfg, record, sha)
 
 

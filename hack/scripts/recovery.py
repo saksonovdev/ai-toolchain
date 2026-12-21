@@ -10,7 +10,7 @@ from local_config import Store
 
 
 def check(name, read):
-    require(name in ("scheduler", "main", "issues"), "Неизвестная проверка.")
+    require(name in ("scheduler", "main", "issues", "retry"), "Неизвестная проверка.")
     store = Store("availability-" + name)
     with store.locked() as lock:
         state, previous = store.snapshot()

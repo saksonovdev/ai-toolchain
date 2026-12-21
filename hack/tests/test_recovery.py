@@ -2,6 +2,7 @@
 
 import io
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -95,6 +96,70 @@ class RecoveryTests(unittest.TestCase):
             self.mock(ws, "verify").return_value = "abc"
             self.assertEqual(ws.main("diagnose"), {"sha": "abc"})
             self.assertFalse(ws.pending())
+
+    def test_external_gate_across_processes(self):
+        Path(".git").mkdir()
+        stub = """
+import io, time, urllib.request, urllib.error
+time.time = lambda: NOW
+def request(url, timeout):
+    with open("calls", "a") as out:
+        out.write("x")
+    if NOW < 21600:
+        raise urllib.error.HTTPError(url, 503, "", {"Retry-After": "7200"}, None)
+    result = io.BytesIO(b'{"name":"main","protected":true,"commit":{"sha":"abc"}}')
+    result.url = url
+    return result
+urllib.request.urlopen = request
+"""
+        messages = b""
+        for now in (0, 900, 7200, 14400, 15300, 21600, 22500):
+            cmd = [sys.executable, "-I", "-S", "-c", f"NOW={now}\n" + stub + ws.BRANCH_CHECK, "abc"]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode == 0, now >= 21600, result.stderr)
+            messages += result.stderr
+        self.assertEqual(Path("calls").read_text(), "xxxxx")
+        self.assertEqual(messages.count("трёх ошибок".encode()), 1)
+        self.assertEqual(messages.count("восстановлен".encode()), 1)
+
+    def test_fast_refusal_only_for_reads(self):
+        run = self.mock(subprocess, "run")
+        run.return_value = Mock(returncode=1, stderr=b"connection refused")
+        for _ in range(3):
+            self.assertEqual(recovery.check("scheduler", lambda: ws.oc("get", "/"))["until"], 1000)
+        run.assert_called_once()
+        for verb, error in (("post", b"connection refused"), ("get", b"permission denied")):
+            run.return_value.stderr = error
+            with self.assertRaises(ws.Failure) as raised:
+                ws.oc(verb, "/")
+            self.assertNotIsInstance(raised.exception, TemporaryFailure)
+
+    def test_retry_after_delivery(self):
+        attempt = self.attempt()
+        self.mock(ws, "local_main").return_value = attempt["base_sha"]
+        self.mock(ws, "binding").return_value = ({}, {})
+        self.mock(ws, "verify").return_value = attempt["base_sha"]
+        client = Mock(repo_id=ws.REPO_ID)
+        self.mock(ws, "api").side_effect = [TemporaryFailure("503", 2000), client, client]
+        self.mock(ws, "configure").return_value = {"enabled": True, "status": "active"}
+        self.mock(ws, "retry_issue").return_value = 77
+        self.mock(ws.flow, "clean_main").return_value = attempt["base_sha"]
+        self.mock(ws.flow, "completed").return_value = 8
+        launch = self.mock(ws, "launch")
+        notify = self.mock(ws, "notify")
+
+        def wait(seconds):
+            self.assertEqual(seconds, 1900)
+            self.assertEqual(ws.pending(), attempt)
+            launch.assert_not_called()
+            self.now.return_value += seconds
+
+        self.mock(ws.time, "sleep").side_effect = wait
+        with patch.dict(os.environ, RETRY=attempt["attempt"]), patch.object(os, "umask"):
+            self.assertEqual(ws.main("run")["status"], "completed")
+        launch.assert_called_once()
+        notify.assert_not_called()
+        self.assertIsNone(ws.pending())
 
     def attempt(self):
         state = dict(status="pending", repo_id=ws.REPO_ID, issue=7, attempt="a" * 32,
