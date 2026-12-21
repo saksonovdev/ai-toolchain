@@ -48,6 +48,11 @@ class DispatchTimerTest(unittest.TestCase):
         self.assertEqual(directory, str(self.work))
         self.assertEqual(json.loads(payload), {"mode": "preview", "repo_id": 123})
 
+    def test_check_main_preserves_failure(self):
+        proc = self.invoke("/bin/sh", self.wrapper, self.work, "123", "check-main", result=1)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(json.loads(proc.stdout.splitlines()[1]), {"mode": "check-main", "repo_id": 123})
+
     def test_run_preserves_failure(self):
         proc = self.invoke("/bin/sh", self.wrapper, self.work, "123", "run", result=7)
         self.assertEqual(proc.returncode, 7)

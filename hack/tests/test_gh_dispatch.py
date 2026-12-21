@@ -16,6 +16,7 @@ with patch.object(sys, "path", [str(HERE.parent / "scripts"), str(HERE), *sys.pa
 
 
 RUN = {"mode": "run", "repo_id": 10}
+CHECK = {"mode": "check-main", "repo_id": 10}
 STATUS = {"mode": "status"}
 BASE = "a" * 40
 TIP = "b" * 40
@@ -82,6 +83,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(gh.validate({}, 10), "preview")
         ack = {"mode": "ack", "repo_id": 10, "attempt": "a" * 32, "confirmed": True}
         for data in (None, [], {"mode": []}, {"mode": "other"}, {"mode": "run"},
+                     {"mode": "check-main"}, {**CHECK, "path": "/tmp"}, {**CHECK, "repo_id": 11},
                      {"workflows": False}, {"mode": "preview", "repo_id": 11},
                      {**STATUS, "repo_id": 10}, {**RUN, "repo_id": True},
                      {**RUN, "repo_id": 11}, {**RUN, "issue": 7}, {**ack, "confirmed": 1},
@@ -90,6 +92,41 @@ class DispatchTests(unittest.TestCase):
                 self.invoke(data)
         self.worker.assert_not_called()
         self.assertFalse(Path(".local").exists())
+
+    def test_check_main_without_queue_or_journal(self):
+        record = b"worktree /repo main\0HEAD " + BASE.encode() + b"\0branch refs/heads/main\0\0"
+        trusted = str(Path(gh.__file__).resolve().parents[2])
+        roots = ("/repo main", trusted)
+        values = {("worktree",): record, ("rev-parse",): b"/common\n",
+                  (roots[0], "--git-common-dir"): b"/common\n"}
+        for root in roots:
+            for key, value in {
+                "HEAD": b"refs/heads/main\n", "--verify": (BASE + "\n").encode(),
+                "refs/remotes/origin/main": (BASE + "\n").encode(),
+                "--show-prefix": b"\n",
+                "--ignore-submodules=none": b"",
+            }.items():
+                values[root, key] = value
+
+        def result(*args):
+            key = (args[1], "--verify" if args[-2:] == ("--verify", "HEAD") else args[-1])
+            return SimpleNamespace(returncode=0, stdout=values[key if args[0] == "-C" else args[:1]])
+
+        self.git.side_effect = result
+        store = self.mock(gh, "Store")
+        queue = self.mock(gh, "select")
+        self.assertEqual(self.invoke(CHECK), {"status": "clean", "repo_id": 10, "sha": BASE})
+        for key in values:
+            with self.subTest(key=key), patch.dict(values, {key: b"unexpected"}), self.assertRaises(Failure):
+                self.invoke(CHECK)
+        for listing in (record * 2, record.replace(b"heads/main", b"heads/ai/7")):
+            with patch.dict(values, {("worktree",): listing}), self.assertRaises(Failure):
+                self.invoke(CHECK)
+        with patch.dict(self.api.resources[MAIN], protected=False), self.assertRaises(Failure):
+            self.invoke(CHECK)
+        store.assert_not_called()
+        queue.assert_not_called()
+        self.worker.assert_not_called()
 
     def test_preview_on_dirty_checkout(self):
         self.local["status"] = b" M file"

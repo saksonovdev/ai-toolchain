@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$#" -ne 3 ]; then
-  echo 'Укажите абсолютный путь к рабочей копии, ID и режим preview или run.' >&2
+  echo 'Укажите абсолютный путь к рабочей копии, ID и режим check-main, preview или run.' >&2
   exit 2
 fi
 for directory in "$0" "$1"; do
@@ -16,7 +16,7 @@ case "$2" in
 '' | 0* | *[!0-9]*) exit 2 ;;
 esac
 case "$3" in
-preview | run) ;;
+check-main | preview | run) ;;
 *) exit 2 ;;
 esac
 

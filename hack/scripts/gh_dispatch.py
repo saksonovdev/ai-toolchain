@@ -1,6 +1,7 @@
 """Выбор одной задачи из очереди и журнал незавершённого запуска."""
 
 import os
+from pathlib import Path
 import re
 import secrets
 import subprocess
@@ -12,6 +13,7 @@ from local_config import Failure, Store, git, storage_errors
 
 
 FIELDS = {
+    "check-main": {"mode", "repo_id"},
     "preview": {"mode"},
     "status": {"mode"},
     "run": {"mode", "repo_id"},
@@ -64,20 +66,58 @@ def save(store, lock, previous, state):
         os.fsync(lock[0])
 
 
-def clean_main(api):
+def protected_main(api):
     branch = api.get(f"/repos/{api.repo}/branches/main")
     sha = gh_pr.sha(branch["commit"]["sha"])
     require(branch["name"] == "main" and branch["protected"] is True and sha != "0" * 40,
             "Проверьте защиту main и её вершину на GitHub.")
-    for args, expected in (
+    return sha
+
+
+def verify_checkout(sha, directory=None):
+    prefix = () if directory is None else ("-C", str(directory))
+    checks = [
         (("symbolic-ref", "HEAD"), b"refs/heads/main\n"),
         (("rev-parse", "--verify", "HEAD"), (sha + "\n").encode()),
         (("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"), b""),
-    ):
-        result = git(*args)
+    ]
+    if directory is not None:
+        checks.extend([
+            (("rev-parse", "--show-prefix"), b"\n"),
+            (("rev-parse", "--verify", "refs/remotes/origin/main"), (sha + "\n").encode()),
+        ])
+    for args, expected in checks:
+        result = git(*prefix, *args)
         require(result.returncode == 0 and result.stdout == expected,
-                "Для запуска нужна чистая main на текущем коммите GitHub.")
+                "Проверьте чистоту main и совпадение проверяемых вершин с GitHub.")
+
+
+def clean_main(api):
+    sha = protected_main(api)
+    verify_checkout(sha)
     return sha
+
+
+def check_main(api):
+    sha = protected_main(api)
+    listing = git("worktree", "list", "--porcelain", "-z")
+    require(listing.returncode == 0 and listing.stdout.endswith(b"\0\0"))
+    roots = []
+    for record in listing.stdout[:-2].split(b"\0\0"):
+        fields = record.split(b"\0")
+        if b"branch refs/heads/main" in fields:
+            require(fields[0].startswith(b"worktree /") and b"HEAD " + sha.encode() in fields)
+            roots.append(Path(os.fsdecode(fields[0][len(b"worktree "):])))
+    require(len(roots) == 1, "Нужно ровно одно рабочее дерево ветки main.")
+    main = roots[0]
+    common = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    current = git(*common)
+    linked = git("-C", str(main), *common)
+    require(current.returncode == linked.returncode == 0 and current.stdout == linked.stdout,
+            "Проверьте связь рабочего дерева main с текущим репозиторием.")
+    verify_checkout(sha, main)
+    verify_checkout(sha, Path(__file__).resolve().parents[2])
+    return {"status": "clean", "repo_id": api.repo_id, "sha": sha}
 
 
 def select(api):
@@ -163,6 +203,8 @@ def completed(api, state, issue_id):
 
 
 def dispatch(api, mode, data):
+    if mode == "check-main":
+        return check_main(api)
     store = Store("github-dispatch")
     idle = {"status": "idle", "repo_id": api.repo_id}
     if mode == "status":
