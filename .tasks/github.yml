@@ -1,6 +1,18 @@
 version: '3'
 
 tasks:
+  issue:approve:
+    desc: Показать или подтвердить выдачу 🚀 владельца для выбранных issues
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh issue-approve
+
+  issue:revoke:
+    desc: Показать или подтвердить отзыв 🚀 владельца для выбранных issues
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh issue-revoke
+
   connect-apps:
     desc: Привязать приложения GitHub интерактивно или через переменные окружения
     cmds:
