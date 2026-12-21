@@ -4,7 +4,7 @@
 в конкретном канале. Два бота в одном канале могут иметь разные режимы.
 Команды не отправляют сообщений и не меняют права в Telegram.
 
-Проверить существующие привязки можно командой `task tg:status`.
+Проверить существующие привязки можно командой `task tg:bots:status`.
 Запускайте команды на macOS из корня репозитория в своём терминале.
 Для работы нужен `python3` в `PATH`.
 
@@ -20,7 +20,7 @@
 сообщений. Не выдавайте дополнительные права без необходимости.
 
 ```shell
-task tg:connect-bots
+task tg:bots:connect
 ```
 
 Введите токен в скрытом приглашении macOS Keychain. Не передавайте его
@@ -31,7 +31,7 @@ task tg:connect-bots
 Если каналы известны заранее, вместо команды выше выполните:
 
 ```shell
-task tg:connect-bots CHANNELS=@example_channel,-1001234567890
+task tg:bots:connect CHANNELS=@example_channel,-1001234567890
 ```
 
 Замените адреса своими. Этот список относится только к первому боту
@@ -43,7 +43,7 @@ task tg:connect-bots CHANNELS=@example_channel,-1001234567890
 ## Проверить доступ
 
 ```shell
-task tg:status
+task tg:bots:status
 ```
 
 Без фильтра команда проверяет всех ботов, даже если один из них недоступен.
@@ -56,8 +56,8 @@ task tg:status
 никогда не токен. Например:
 
 ```shell
-task tg:status TGBOT=123456789
-task tg:status TGBOT=@example_publisher_bot
+task tg:bots:status TGBOT=123456789
+task tg:bots:status TGBOT=@example_publisher_bot
 ```
 
 При выборе по имени должны совпасть и сохранённое имя, и ID бота в
@@ -66,7 +66,7 @@ Telegram. Если бот сменил имя, проверьте ID и запу
 ## Настроить одного бота
 
 ```shell
-task tg:setup-bots TGBOT=123456789 CHANNELS=@example_channel
+task tg:bots:setup TGBOT=123456789 CHANNELS=@example_channel
 ```
 
 `CHANNELS` дополняет список, а не заменяет его. Если добавлять нечего,

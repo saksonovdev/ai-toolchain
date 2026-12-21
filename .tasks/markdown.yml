@@ -4,8 +4,7 @@ vars:
   MARKDOWNLINT_CMD: 'sh hack/scripts/markdownlintw.sh'
 
 tasks:
-  lint:
-    aliases: [':docs:lint']
+  files:lint:
     desc: Проверить файлы Markdown
     cmds:
       - >-

@@ -5,7 +5,7 @@ vars:
   OPENSPEC_CMD: 'npx --yes @fission-ai/openspec@{{.OPENSPEC_VERSION}}'
 
 tasks:
-  new:
+  change:new:
     desc: 'Создать каркас изменения (CHANGE=add-demo)'
     requires: &change_required
       vars: [CHANGE]
@@ -20,25 +20,24 @@ tasks:
     cmds:
       - '{{.OPENSPEC_CMD}} new change -- {{shellQuote .CHANGE}}'
 
-  list-changes:
-    aliases: [list]
+  change:list:
     desc: Показать активные изменения OpenSpec
     cmds:
       - '{{.OPENSPEC_CMD}} list'
 
-  list-specs:
+  requirement:list:
     desc: Показать принятые спецификации
     cmds:
       - '{{.OPENSPEC_CMD}} list --specs'
 
-  status:
+  change:status:
     desc: 'Показать готовность артефактов изменения (CHANGE=add-demo)'
     requires: *change_required
     preconditions: *change_id_valid
     cmds:
       - '{{.OPENSPEC_CMD}} status --change {{shellQuote .CHANGE}}'
 
-  instructions:
+  artifact:instructions:
     desc: 'Показать инструкции для артефакта, реализации или архива (CHANGE=add-demo ARTIFACT=proposal)'
     requires:
       vars: [CHANGE, ARTIFACT]
@@ -52,21 +51,19 @@ tasks:
         esac
         {{.OPENSPEC_CMD}} instructions "$artifact_id" --change {{shellQuote .CHANGE}}
 
-  validate-all:
-    aliases: [validate]
+  all:validate:
     desc: Проверить принятые спецификации и активные изменения OpenSpec
     cmds:
       - '{{.OPENSPEC_CMD}} validate --all'
 
-  validate-change:
+  change:validate:
     desc: 'Строго проверить выбранное изменение (CHANGE=add-demo)'
     requires: *change_required
     preconditions: *change_id_valid
     cmds:
       - '{{.OPENSPEC_CMD}} validate --type change --strict --no-interactive -- {{shellQuote .CHANGE}}'
 
-  archive-change:
-    aliases: [archive]
+  change:archive:
     desc: 'Обновить принятые спецификации и архивировать изменение (CHANGE=add-demo CONFIRM=archive)'
     requires:
       vars: [CHANGE, CONFIRM]
@@ -83,7 +80,7 @@ tasks:
           echo "Архивировать можно только активное изменение этого проекта." >&2
           exit 1
         }
-      - task: validate-change
+      - task: change:validate
       - |
         status=$({{.OPENSPEC_CMD}} status --change {{shellQuote .CHANGE}} --json) || exit $?
         printf '%s\n' "$status" | node -e '

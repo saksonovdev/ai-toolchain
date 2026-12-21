@@ -8,8 +8,7 @@ vars:
   VALE_CMD: 'vale --no-global --config=.vale.ini'
 
 tasks:
-  install-dictionary:
-    aliases: [':prose:install-dictionary']
+  dictionary:install:
     desc: Скачать закреплённый русский словарь Vale в текущий проект
     cmds:
       - |
@@ -41,8 +40,7 @@ tasks:
         done
         cp "$scratch/ru_RU.aff" "$scratch/ru_RU.dic" '{{.DICTIONARY_DIR}}/'
 
-  lint:
-    aliases: [':prose:lint']
+  prose:lint:
     desc: Проверить русскую орфографию в публичных Markdown-файлах
     preconditions:
       - sh: command -v vale >/dev/null 2>&1
@@ -51,6 +49,6 @@ tasks:
           cd '{{.DICTIONARY_DIR}}' &&
           printf '%s  %s\n' '{{.AFF_SHA256}}' ru_RU.aff '{{.DIC_SHA256}}' ru_RU.dic |
             shasum -a 256 -c >/dev/null 2>&1
-        msg: Загрузите проверенный русский словарь командой task vale:install-dictionary.
+        msg: Загрузите проверенный русский словарь командой task vale:dictionary:install.
     cmds:
       - '{{.VALE_CMD}} --glob="*.md" src/content'

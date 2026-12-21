@@ -41,5 +41,5 @@ tasks:
   lint:
     desc: Проверить OpenSpec и Markdown
     cmds:
-      - task: spec:validate-all
-      - task: markdown:lint
+      - task: spec:all:validate
+      - task: markdown:files:lint

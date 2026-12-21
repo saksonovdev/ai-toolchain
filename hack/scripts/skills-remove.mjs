@@ -12,7 +12,7 @@ function requireDirectory(path, relative) {
 
 async function confirmRemoval() {
   if (!process.stdin.isTTY) {
-    throw new Error('Запустите task skills:remove в терминале для подтверждения удаления.')
+    throw new Error('Запустите task skills:project:remove в терминале для подтверждения удаления.')
   }
   const prompt = createInterface({ input: process.stdin, output: process.stderr })
   try {

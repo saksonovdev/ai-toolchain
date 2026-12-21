@@ -83,7 +83,7 @@ def _commit(api, data):
     }
     # Проверка обязательна даже при неверной настройке списка хуков.
     scan = subprocess.run(
-        ["task", "gitleaks:scan-staged"], env=env, stdin=subprocess.DEVNULL,
+        ["task", "gitleaks:index:scan"], env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=False,
     )
     if scan.returncode:

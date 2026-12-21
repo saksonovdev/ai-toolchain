@@ -163,8 +163,8 @@ resume-development, оба строго позже последней паузы
 Не меняй расписание и журнал. Из команд agent:* разрешена только
 agent:checkout:verify из доверенной копии. Не вызывай agent:issue:implement
 или agent:attempt:acknowledge, в том числе через CLI.
-После допуска вызови task gh:assign. После создания или обновления PR вызови
-task gh:request-review. Перед каждым назначением проверь свежий снимок и обсуждения.
+После допуска вызови task gh:issue:assign. После создания или обновления PR вызови
+task gh:pr:request-review. Перед каждым назначением проверь свежий снимок и обсуждения.
 После записи обнови снимок. labeled — резервная метка, не назначение и не допуск.
 При неопределённом результате остановись до сверки.
 Только ветка ai/{state['issue']}. Обязательно независимое ревью code-review в отдельной
@@ -205,7 +205,7 @@ def completed(api, state, issue_id):
             and pr["head"]["ref"] == f"ai/{n}" and gh_pr.bot(api, pr["user"], "develop")
             and gh_pr.bot(api, pr["merged_by"], "develop")
             and gh_pr.text(pr["body"]).splitlines()[0] == f"Closes #{n}")
-    # GitHub не всегда возвращает merge_commit_sha в REST (как и для gh:merge).
+    # GitHub не всегда возвращает merge_commit_sha в REST (как и для gh:pr:merge).
     merged = gh_pr.graphql_pull(api, {"pr": target}, gh_pr.MERGED)
     require(merged["merged"] is True and merged["mergeCommit"]["oid"] == tip
             and merged["headRefOid"] == gh_pr.sha(pr["head"]["sha"]))

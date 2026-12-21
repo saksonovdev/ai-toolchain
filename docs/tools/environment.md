@@ -21,7 +21,7 @@
 | Task | Проверяемый минимум `3.39.0` | [`3.55.0`](https://github.com/go-task/task/releases/tag/v3.55.0) | Используйте `3.39.0` или новее |
 | Node.js | Минимум `22.20.0` для OpenSpec и skills CLI | [LTS: `22.23.5`, `24.23.0`, `26.14.0`](https://nodejs.org/dist/index.json) | Для ветки 22 берите свежий патч; текущий `task lint` прошёл и на минимуме `22.20.0` |
 | npm / `npx` | Отдельная версия не закреплена | [`12.2.3`](https://www.npmjs.com/package/npm/v/12.2.3) | npm 12.2.3 не поддерживает Node.js 22.20.0; используйте npm из поставки Node.js |
-| OpenSpec | Закреплён `2.3.0` в [`.tasks/openspec.yml`](../../.tasks/openspec.yml) | [`2.3.0`](https://github.com/Fission-AI/OpenSpec/releases/tag/%40fission-ai%2Fopenspec%402.3.0) | `spec:list-changes` и `lint` прошли на Node.js 22.20.0 |
+| OpenSpec | Закреплён `2.3.0` в [`.tasks/openspec.yml`](../../.tasks/openspec.yml) | [`2.3.0`](https://github.com/Fission-AI/OpenSpec/releases/tag/%40fission-ai%2Fopenspec%402.3.0) | `spec:change:list` и `lint` прошли на Node.js 22.20.0 |
 | markdownlint-cli2 | Закреплён `0.18.1` в [`hack/scripts/markdownlintw.sh`](../../hack/scripts/markdownlintw.sh) | [`0.24.2`](https://github.com/DavidAnson/markdownlint-cli2/releases/tag/v0.24.2) | Один пин для Task и хука |
 | skills CLI | Закреплён `1.10.0` в [`.tasks/skills.yml`](../../.tasks/skills.yml) | [`1.10.0`](https://www.npmjs.com/package/skills/v/1.10.0) | Пин актуален |
 | Gitleaks | Проверен `8.30.1`; установка в [`.tasks/gitleaks.yml`](../../.tasks/gitleaks.yml) | [Формула Homebrew](https://formulae.brew.sh/formula/gitleaks) | Без пина: задачи используют бинарник из `PATH` |

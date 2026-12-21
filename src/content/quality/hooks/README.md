@@ -16,10 +16,10 @@
 - [`prek` 0.6.0](https://github.com/j178/prek/releases/tag/v0.6.0)
   либо [`pre-commit` 4.7.0](https://github.com/pre-commit/pre-commit/releases/tag/v4.7.0).
   Сверьте `prek --version` или `pre-commit --version`.
-- Gitleaks (`gitleaks version`). На Mac задача `task gitleaks:brew-install`
+- Gitleaks (`gitleaks version`). На Mac задача `task gitleaks:cli:install`
   вызывает `brew install gitleaks`.
 - [Линтеры](../linters/README.md): `yamllint`, `shellcheck`, `shfmt`,
-  `hadolint` и Markdown CLI. Выполните `task markdown:lint`, чтобы
+  `hadolint` и Markdown CLI. Выполните `task markdown:files:lint`, чтобы
   подготовить CLI в кэше npm. Хук работает офлайн и ничего не устанавливает.
 
 ## Установите хук явно
@@ -29,7 +29,7 @@
 задача остановится. Согласуйте подключение с владельцем, не удаляйте хуки.
 
 ```shell
-task githooks:precommit-install
+task githooks:precommit:install
 ```
 
 Задача выбирает `prek`, только при его отсутствии — `pre-commit`.
@@ -50,9 +50,9 @@ Vale и сборка Docker запускаются отдельно.
 
 ## Проверьте индекс и историю раздельно
 
-- `task gitleaks:scan-staged` проверяет добавленное через `git add`,
+- `task gitleaks:index:scan` проверяет добавленное через `git add`,
   как и хук. Пустой патч ничего не говорит о рабочих файлах.
-- `task gitleaks:scan-history` проверяет коммиты, достижимые из текущего
+- `task gitleaks:history:scan` проверяет коммиты, достижимые из текущего
   `HEAD`, включая корневой. Запускайте в полной копии публикуемой ветки.
   Незакоммиченные изменения и недостижимые коммиты других веток не входят.
 

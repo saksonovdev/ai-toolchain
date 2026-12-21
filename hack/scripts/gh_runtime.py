@@ -41,7 +41,7 @@ MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
 REVIEW_WRITE = {"checks": "write"}
 WORKFLOWS_WRITE = {"workflows": "write"}
 WORKFLOW = ("approvers", "queue", "issue", "create-issue", "pause", "resume",
-            "assign", "commit", "push", "pr", "request-review", "review", "merge")
+            "assign", "commit", "push", "pr", "request-review", "review", "issue-resolve-thread", "merge")
 REPO_ENV = "GH_APPS_REPOSITORY"
 WORKSTATION_ENV = "GH_APPS_WORKSTATION"
 ROLE_ENV = {
@@ -603,14 +603,14 @@ def binding(cfg):
             return record
     except (TypeError, KeyError, AttributeError):
         pass
-    raise Failure("Проверьте идентификаторы в привязке. Повторите gh:connect-apps с подтверждением.")
+    raise Failure("Проверьте идентификаторы в привязке. Повторите gh:apps:connect с подтверждением.")
 
 
 def check_origin(cfg):
     url = origin(full_name(cfg))
     record = binding(cfg)
     if record and record["origin"] != url:
-        raise Failure("URL origin изменился. Повторите gh:connect-apps с подтверждением.")
+        raise Failure("URL origin изменился. Повторите gh:apps:connect с подтверждением.")
     return url
 
 
@@ -718,7 +718,7 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
         raise Failure("Не удалось подтвердить бота. Проверьте GitHub App.")
     identity = {"id": bot["id"], "login": bot["login"]}
     if "bots" in target and target["bots"][role] != identity:
-        raise Failure("Бот изменился. Повторите gh:connect-apps с подтверждением.")
+        raise Failure("Бот изменился. Повторите gh:apps:connect с подтверждением.")
     return entry["id"], owner["id"], identity, token
 
 
@@ -774,7 +774,7 @@ def install_keys(keychain, cfg, keys, existing, pending):
         # даже при сбое до записи локального файла.
         if attempted_add:
             print(
-                "Записи Keychain не удалены. Проверьте gh:status; для повтора настройки "
+                "Записи Keychain не удалены. Проверьте gh:apps:status; для повтора настройки "
                 "используйте те же параметры и те же PEM.",
                 file=sys.stderr,
             )
@@ -840,7 +840,7 @@ def current_snapshot():
     store = Store("github")
     cfg, previous = snapshot(store)
     if cfg is None:
-        raise Failure("Локальная привязка не найдена. Сначала запустите gh:connect-apps.")
+        raise Failure("Локальная привязка не найдена. Сначала запустите gh:apps:connect.")
     check_origin(cfg)
     return cfg, previous, store
 
@@ -868,7 +868,7 @@ def approvers(data):
     cfg, previous, store = current_snapshot()
     record = binding(cfg)
     if not record:
-        raise Failure("Сначала подтвердите ID и видимость репозитория через gh:connect-apps.")
+        raise Failure("Сначала подтвердите ID и видимость репозитория через gh:apps:connect.")
     if data:
         if (data.keys() != {"repo_id", "confirmed", "approvers"} or data["confirmed"] is not True
                 or not positive_id(data["repo_id"]) or data["repo_id"] != record["repo_id"]):
@@ -902,14 +902,14 @@ def workflow(command):
         print(json.dumps(approvers(data)))
         return
     if "approvers" in data or "permissions" in data:
-        raise Failure("Настраивайте права допуска только через gh:approvers.")
+        raise Failure("Настраивайте права допуска только через gh:approvers:configure.")
     cfg = current()
     record = binding(cfg)
     if not record:
-        raise Failure("Повторите gh:connect-apps с GH_APPS_CONFIRM_ID и GH_APPS_CONFIRM_VISIBILITY.")
+        raise Failure("Повторите gh:apps:connect с GH_APPS_CONFIRM_ID и GH_APPS_CONFIRM_VISIBILITY.")
     if command in ("commit", "push"):
         from gh_git import run
-    elif command in ("pr", "request-review", "review", "merge"):
+    elif command in ("pr", "request-review", "review", "issue-resolve-thread", "merge"):
         from gh_pr import run
     else:
         from gh_issues import run
@@ -918,7 +918,7 @@ def workflow(command):
 
 
 def execute(cfg, record, run, command, data, *, local, workflows=False):
-    client = token = None
+    client = token = reviewer = None
     if not local:
         if sys.platform != "darwin":
             raise Failure("Для этих команд нужен macOS Keychain.")
@@ -931,16 +931,23 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
             _, _, _, token = verify_role(client, cfg, role, pem, target=record,
                                          merge=command == "merge", workflows=workflows,
                                          review=command == "review", check_public_access=False)
+            if command == "issue-resolve-thread":
+                key = keychain.query(cfg["apps"]["code-review"]["credentials"]["macos_keychain"]["service"])
+                if key is None:
+                    raise Failure("code-review: запись Keychain не найдена.")
+                reviewer = verify_role(client, cfg, "code-review", key, target=record,
+                                       check_public_access=False)[3]
         if current() != cfg:
             raise Failure("Привязка изменилась. Повторите проверку.")
     api = API(record, client, token, approvers=cfg.get("approvers", []))
     try:
-        output = json.dumps(run(api, command, data), allow_nan=False, ensure_ascii=False)
+        kwargs = {"reviewer": API(record, client, reviewer)} if reviewer else {}
+        output = json.dumps(run(api, command, data, **kwargs), allow_nan=False, ensure_ascii=False)
     except Failure as exc:
-        if token and token in str(exc):
+        if any(secret and secret in str(exc) for secret in (token, reviewer)):
             raise Failure("Не удалось выполнить команду GitHub. Проверьте привязку.") from None
         raise
-    if token and token in output:
+    if any(secret and secret in output for secret in (token, reviewer)):
         raise Failure("Небезопасный ответ. Проверьте команду GitHub.")
     print(output)
 
@@ -965,7 +972,7 @@ def invoke(command):
                   f"ID {record['repo_id']}, {record['visibility']}.")
         else:
             print("develop и code-review: доступ к одному приватному репозиторию подтверждён. "
-                  "Для новых команд повторите gh:connect-apps с подтверждением ID и видимости.")
+                  "Для новых команд повторите gh:apps:connect с подтверждением ID и видимости.")
     else:
         workflow(command)
 

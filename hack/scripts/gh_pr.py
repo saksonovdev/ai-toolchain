@@ -457,23 +457,108 @@ def merge(api, data, journal):
     return {"pr": data["pr"], "sha": data["sha"], "merge_commit_sha": commit}
 
 
-def run(api, command, data):
+THREADS = """
+query($owner:String!, $name:String!, $number:Int!) {
+  repository(owner:$owner, name:$name) {
+    pullRequest(number:$number) {
+      id headRefOid baseRefOid state
+      reviewThreads(first:100) {
+        totalCount pageInfo { hasNextPage }
+        nodes { id isResolved viewerCanResolve
+          comments(first:1) { totalCount nodes { id } }
+        }
+      }
+    }
+  }
+}
+"""
+
+RESOLVE = """
+mutation($id:ID!) {
+  resolveReviewThread(input:{threadId:$id}) { thread { id isResolved } }
+}
+"""
+
+
+def find_thread(reviewer, data, node, comment):
+    pr = graphql_pull(reviewer, data, THREADS)
+    require(pr["id"] == node and pr["state"] == "OPEN" and pr["headRefOid"] == data["sha"]
+            and pr["baseRefOid"] == data["base_sha"], "Сменились вершины или состояние PR.")
+    threads = pr["reviewThreads"]
+    require(threads["pageInfo"]["hasNextPage"] is False)
+    matches = [t for t in complete(threads["nodes"], threads["totalCount"])
+               if t["comments"]["nodes"] == [{"id": comment}]]
+    require(len(matches) == 1 and number(matches[0]["comments"]["totalCount"]) == 1,
+            "Проверьте корневой комментарий и ответы в обсуждении.")
+    return matches[0]
+
+
+def resolve_thread(api, reviewer, data, journal):
+    import gh_issues
+    import gh_review
+
+    require(set(data) == {"issue", "pr", "sha", "base_sha", "source", "snapshot", "cleared",
+                          "independent", "fixed", "comment_id"}
+            and data["independent"] is True and data["fixed"] is True,
+            "Независимый ревьюер должен подтвердить исправление.")
+    pr = pull(api, data)
+    node = text(pr["node_id"])
+    base = sha(data["base_sha"])
+    require(pr["base"]["sha"] == base and pr["draft"] is False
+            and text(pr["body"]).splitlines()[0] == f"Closes #{number(data['issue'])}")
+    unique(api, data, pr["head"]["ref"])
+    row = journal.latest(data["pr"])
+    require(row and row["status"] == "success" and row["event"] == "APPROVE"
+            and row["head"] == data["sha"] and row["base"] == base,
+            "Получите одобрение актуальных вершин PR.")
+    reviews, latest = approvals(api, data)
+    gh_review.check_review(api, row, latest)
+    comment_id = number(data["comment_id"])
+    comment = api.get(f"/repos/{api.repo}/pulls/comments/{comment_id}")
+    require(number(comment["id"]) == comment_id and not comment.get("in_reply_to_id")
+            and bot(api, comment["user"], "code-review")
+            and any(number(r["id"]) == number(comment["pull_request_review_id"])
+                    and bot(api, r["user"], "code-review")
+                    and r["state"] in ("CHANGES_REQUESTED", "COMMENTED")
+                    for r in reviews[:reviews.index(latest)]),
+            "Нужно исходное замечание code-review в этом PR.")
+    root = text(comment["node_id"])
+    gh_issues.authorize(api, data)
+    thread = find_thread(reviewer, data, node, root)
+    target = text(thread["id"])
+    if thread["isResolved"] is True:
+        return {"comment_id": comment_id, "status": "unchanged"}
+    require(thread["isResolved"] is False and thread["viewerCanResolve"] is True)
+    try:
+        response = reviewer.send("POST", "/graphql", {"query": RESOLVE, "variables": {"id": target}})
+        require(not response.get("errors") and response["data"]["resolveReviewThread"]["thread"]
+                == {"id": target, "isResolved": True})
+        actual = find_thread(reviewer, data, node, root)
+        require(actual["id"] == target and actual["isResolved"] is True)
+    except (Failure, KeyError, TypeError, AttributeError, ValueError):
+        raise Failure("Сверьте обсуждение и вершины PR в GitHub до повтора.") from None
+    return {"comment_id": comment_id, "status": "resolved"}
+
+
+def run(api, command, data, *, reviewer=None):
     try:
         sha(data["sha"])
         if command == "pr":
             number(data["issue"])
             return publish(api, data)
-        if command in ("request-review", "review", "merge"):
+        if command in ("request-review", "review", "issue-resolve-thread", "merge"):
             import gh_review
 
             number(data["pr"])
             with gh_review.locked(api) as journal:
+                if command == "issue-resolve-thread":
+                    return resolve_thread(api, reviewer, data, journal)
                 if command == "request-review":
                     return request_review(api, data, journal)
                 if command == "review":
                     return gh_review.publish(api, data, journal)
                 number(data["issue"])
                 return merge(api, data, journal)
-        raise Failure("Укажите команду pr, request-review, review или merge.")
+        raise Failure("Укажите команду pr, request-review, review, issue-resolve-thread или merge.")
     except (KeyError, TypeError, AttributeError, ValueError):
         raise Failure("Проверьте поля команды, ответ GitHub и права App.") from None

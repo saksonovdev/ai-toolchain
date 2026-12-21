@@ -10,7 +10,7 @@ Docker Engine 28.0.0 или новее с Buildx. Активный контек�
 Из корня репозитория запустите:
 
 ```shell
-task docker:run-mkdocs
+task docker:mkdocs:run
 ```
 
 Задача запустит готовый локальный образ или сначала соберёт его, если
@@ -22,13 +22,13 @@ task docker:run-mkdocs
 ни образ.
 
 Порт 8000 показывает снимок на момент сборки. Чтобы обновить снимок,
-остановите контейнер, выполните `task docker:build-mkdocs` и снова запустите
-`task docker:run-mkdocs`.
+остановите контейнер, выполните `task docker:mkdocs:build` и снова запустите
+`task docker:mkdocs:run`.
 
 ## Предпросмотр при редактировании
 
 ```shell
-task docker:dev-mkdocs
+task docker:mkdocs:dev
 ```
 
 Откройте [http://127.0.0.1:8001](http://127.0.0.1:8001). Обе задачи
