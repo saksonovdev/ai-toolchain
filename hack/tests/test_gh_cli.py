@@ -21,7 +21,7 @@ from unittest.mock import Mock, patch
 
 
 SPEC = importlib.util.spec_from_file_location(
-    "gh_cli", Path(__file__).resolve().parents[1] / "scripts" / "gh-cli.py",
+    "gh_runtime", Path(__file__).resolve().parents[1] / "scripts" / "gh_runtime.py",
 )
 gh = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gh)
@@ -353,15 +353,16 @@ class APITests(unittest.TestCase):
                 self.assertEqual(list(Path(".").iterdir()), [])
 
 
-class DispatchRoutingTests(unittest.TestCase):
+class AgentRoutingTests(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.record = {"repo": "example/work", "repo_id": 20, "owner_id": 9,
                        "bots": {}, "app_ids": {"code-review": "12"}}
-        self.handler = Mock()
-        self.handler.run.return_value = {"ok": True}
-        stack.enter_context(patch.dict(sys.modules, gh_dispatch=self.handler))
+        import agent_workflows
+        self.agent = agent_workflows
+        stack.enter_context(patch.object(self.agent, "gh_runtime", gh))
+        self.handler = stack.enter_context(patch.object(self.agent, "run", return_value={"ok": True}))
         stack.enter_context(patch.object(gh.resource, "setrlimit"))
         stack.enter_context(patch.object(gh, "current", return_value=CFG))
         stack.enter_context(patch.object(gh, "binding", return_value=self.record))
@@ -370,27 +371,23 @@ class DispatchRoutingTests(unittest.TestCase):
         self.github = stack.enter_context(patch.object(gh, "GitHub"))
         self.verify = stack.enter_context(patch.object(gh, "verify_role", return_value=(20, 9, {}, TOKEN)))
 
-    def invoke(self, data, platform="darwin", expected=0):
-        raw = json.dumps(data).encode()
+    def invoke(self, args, platform="darwin", expected=0):
         with (patch.object(sys, "platform", platform),
-              patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))),
               contextlib.redirect_stdout(io.StringIO()) as output,
               contextlib.redirect_stderr(io.StringIO()) as errors):
-            self.assertEqual(gh.main(["dispatch"]), expected, errors.getvalue())
+            self.assertEqual(self.agent.main(args), expected, errors.getvalue())
         if expected:
             self.assertEqual(output.getvalue(), "")
             return errors.getvalue()
         self.assertEqual(json.loads(output.getvalue()), {"ok": True})
-        self.handler.validate.assert_called_with(data, 20)
-        api, command, payload = self.handler.run.call_args.args
-        self.assertEqual((api.repo_id, command, payload), (20, "dispatch", data))
+        api, command, payload = self.handler.call_args.args
+        self.assertEqual((api.repo_id, command, payload["repo_id"]), (20, args[0], 20))
         return api
 
     def test_preview_and_run_verify_only_develop(self):
-        for mode, data in (("preview", {}), ("run", {"mode": "run", "repo_id": 20})):
-            with self.subTest(mode=mode):
-                self.handler.validate.return_value = mode
-                api = self.invoke(data)
+        for command in ("select-issue", "implement-issue", "verify-checkouts"):
+            with self.subTest(command=command):
+                api = self.invoke([command, "20"])
                 self.assertEqual(self.keys.events, [("query", label("develop"))])
                 self.keys.events.clear()
                 self.verify.assert_called_once_with(
@@ -402,9 +399,8 @@ class DispatchRoutingTests(unittest.TestCase):
                 self.assertEqual(api.token, TOKEN)
 
     def test_local_modes_need_neither_keychain_nor_github(self):
-        for mode in ("status", "ack"):
-            self.handler.validate.return_value = mode
-            api = self.invoke({"mode": mode}, platform="linux")
+        for args in (["show-attempt", "20"], ["acknowledge-attempt", "20", "a" * 32, "confirm"]):
+            api = self.invoke(args, platform="linux")
             self.assertIsNone(api._client)
             self.assertIsNone(api.token)
         self.keychain.assert_not_called()
@@ -412,16 +408,15 @@ class DispatchRoutingTests(unittest.TestCase):
         self.verify.assert_not_called()
 
     def test_invalid_input_stops_before_keychain(self):
-        for value in (True, False):
-            self.assertIn("workflows", self.invoke({"workflows": value}, expected=1))
-        self.handler.validate.assert_not_called()
-        self.handler.validate.side_effect = gh.Failure("Неверная цель.")
-        data = {"mode": "run", "repo_id": 21}
-        self.assertIn("Неверная цель.", self.invoke(data, expected=1))
-        self.handler.validate.assert_called_once_with(data, 20)
+        for args in ([], ["run", "20"], ["implement-issue", "21"], ["implement-issue", "020"],
+                     ["select-issue", "20", "workflows", "confirm"], ["acknowledge-attempt", "20"],
+                     ["acknowledge-attempt", "20", "a" * 32, "yes"]):
+            self.invoke(args, expected=1)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gh.main(["dispatch"]), 2)
         self.keychain.assert_not_called()
         self.github.assert_not_called()
-        self.handler.run.assert_not_called()
+        self.handler.assert_not_called()
 
 
 class WorkflowTests(unittest.TestCase):
@@ -544,30 +539,31 @@ class WorkflowTests(unittest.TestCase):
         with store.locked() as lock, store.stage(state, None, lock) as staged:
             staged.install()
         Path("hack/scripts").mkdir(parents=True)
-        Path("hack/scripts/gh-cli.sh").write_text("exit 99\n")
-        Path("hack/scripts/gh_dispatch.py").write_text("raise SystemExit(99)\n")
+        Path("hack/scripts/agent-cli.sh").write_text("exit 99\n")
+        Path("hack/scripts/agent_workflows.py").write_text("raise SystemExit(99)\n")
         Path("Taskfile.yml").write_text("invalid\n")
         with tempfile.TemporaryDirectory() as trusted:
             scripts = Path(trusted) / "scripts"
             scripts.mkdir()
             source = Path(gh.__file__).parent
-            for name in ("gh-cli.sh", "python-cli.sh", "gh-cli.py", "gh_dispatch.py", "gh_api.py", "gh_approvers.py",
+            for name in ("agent-cli.sh", "python-cli.sh", "agent-cli.py", "agent_workflows.py",
+                         "gh_runtime.py", "gh_api.py", "gh_approvers.py",
                          "gh_issues.py", "gh_pr.py", "gh_history.py", "local_config.py", "http_transport.py"):
                 (scripts / name).write_bytes((source / name).read_bytes())
 
-            def invoke(**data):
+            def invoke(command, *args):
                 result = subprocess.run(
-                    ["/bin/sh", str(scripts / "gh-cli.sh"), "dispatch"], input=json.dumps(data),
+                    ["/bin/sh", str(scripts / "agent-cli.sh"), command, str(Path.cwd()), "20", *args],
                     env={"PATH": "/usr/bin:/bin", "HOME": trusted}, timeout=30,
                     capture_output=True, text=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
 
-            self.assertEqual(invoke(mode="status"), state)
-            reply = invoke(mode="ack", repo_id=20, attempt=state["attempt"], confirmed=True)
+            self.assertEqual(invoke("show-attempt"), state)
+            reply = invoke("acknowledge-attempt", state["attempt"], "confirm")
             self.assertEqual(reply["status"], "acknowledged")
-            self.assertEqual(invoke(mode="status")["status"], "idle")
+            self.assertEqual(invoke("show-attempt")["status"], "idle")
             self.assertEqual(store.snapshot()[0], {"status": "idle", "repo_id": 20})
             self.assertFalse((Path(trusted) / ".local").exists())
 

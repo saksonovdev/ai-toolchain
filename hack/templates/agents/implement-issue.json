@@ -6,6 +6,6 @@
   },
   "action": {
     "type": "shell",
-    "command": "/bin/sh '/ABSOLUTE/TRUSTED/hack/scripts/dispatch-issue.sh' '/ABSOLUTE/WORK' REPOSITORY_ID preview"
+    "command": "/bin/sh '/ABSOLUTE/TRUSTED/hack/scripts/agent-cli.sh' select-issue '/ABSOLUTE/WORK' REPOSITORY_ID"
   }
 }

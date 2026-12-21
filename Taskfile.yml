@@ -1,6 +1,9 @@
 version: '3'
 
 includes:
+  agent:
+    taskfile: ./.tasks/agents.yml
+    dir: '{{.ROOT_DIR}}'
   spec:
     taskfile: ./.tasks/openspec.yml
     dir: '{{.ROOT_DIR}}'
