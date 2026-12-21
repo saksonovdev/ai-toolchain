@@ -219,7 +219,9 @@ class DispatchTests(unittest.TestCase):
                              "После слияния обязательно", "только чтения", "все изменения",
                              "с последнего релиза", "очередь", "открытые PR", "SemVer",
                              "выпускать или подождать", "Не создавай теги", "не публикуй",
-                             "не запускай команды agent:*", "ответе этой сессии"):
+                             "разрешена только\nagent:verify-checkouts из доверенной копии",
+                             "Не вызывай agent:implement-issue\nили agent:acknowledge-attempt",
+                             "ответе этой сессии"):
                 self.assertIn(required, args[-1])
             self.assertNotIn("untrusted", str(args))
             self.assertNotIn("GH_TOKEN", options["env"])
