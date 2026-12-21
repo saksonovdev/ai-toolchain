@@ -9,15 +9,16 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 with patch.object(sys, "path", [str(HERE.parent / "scripts"), str(HERE), *sys.path]):
-    import gh_dispatch as gh
+    import agent_workflows as gh
     import local_config
     from local_config import Failure
     from test_gh_issues import BOT, Fixture, ISSUE, OTHER, PR, RESUMER, ROOT
 
 
-RUN = {"mode": "run", "repo_id": 10}
-CHECK = {"mode": "check-main", "repo_id": 10}
-STATUS = {"mode": "status"}
+RUN = {"command": "implement-issue", "repo_id": 10}
+CHECK = {"command": "verify-checkouts", "repo_id": 10}
+STATUS = {"command": "show-attempt", "repo_id": 10}
+SELECT = {"command": "select-issue", "repo_id": 10}
 BASE = "a" * 40
 TIP = "b" * 40
 MAIN = ROOT + "/branches/main"
@@ -66,7 +67,10 @@ class DispatchTests(unittest.TestCase):
         return p.start()
 
     def invoke(self, data):
-        return gh.run(self.api, "dispatch", data)
+        if not isinstance(data, dict):
+            return gh.run(self.api, "select-issue", data)
+        args = dict(data)
+        return gh.run(self.api, args.pop("command", "select-issue"), args)
 
     def merge(self):
         self.api.issue.update(state="closed", state_reason="completed")
@@ -80,12 +84,11 @@ class DispatchTests(unittest.TestCase):
         )
 
     def test_strict_input(self):
-        self.assertEqual(gh.validate({}, 10), "preview")
-        ack = {"mode": "ack", "repo_id": 10, "attempt": "a" * 32, "confirmed": True}
+        ack = {"command": "acknowledge-attempt", "repo_id": 10, "attempt": "a" * 32, "confirmed": True}
         for data in (None, [], {"mode": []}, {"mode": "other"}, {"mode": "run"},
                      {"mode": "check-main"}, {**CHECK, "path": "/tmp"}, {**CHECK, "repo_id": 11},
                      {"workflows": False}, {"mode": "preview", "repo_id": 11},
-                     {**STATUS, "repo_id": 10}, {**RUN, "repo_id": True},
+                     {**STATUS, "repo_id": 11}, {**RUN, "repo_id": True},
                      {**RUN, "repo_id": 11}, {**RUN, "issue": 7}, {**ack, "confirmed": 1},
                      {**ack, "attempt": "../"}, {**ack, "workflows": True}):
             with self.subTest(data=data), self.assertRaises(Failure):
@@ -136,9 +139,7 @@ class DispatchTests(unittest.TestCase):
 
     def test_preview_on_dirty_checkout(self):
         self.local["status"] = b" M file"
-        result = self.invoke({})
-        self.assertEqual(result, self.invoke({"mode": "preview"}))
-        self.assertEqual(result, self.invoke({"mode": "preview", "repo_id": 10}))
+        result = self.invoke(SELECT)
         self.assertEqual(set(result), {"status", "repo_id", "issue", "snapshot"})
         self.assertEqual((result["status"], result["issue"]), ("preview", 7))
         self.assertRegex(result["snapshot"], "^[a-f0-9]{64}$")
@@ -171,7 +172,7 @@ class DispatchTests(unittest.TestCase):
         self.api.rocket(4, OTHER)
         self.assertEqual(self.invoke(RUN)["status"], "empty")
         self.api.rocket(5, RESUMER)
-        self.assertEqual(self.invoke({})["issue"], 7)
+        self.assertEqual(self.invoke(SELECT)["issue"], 7)
         self.api.approvers.pop(0)
         self.assertEqual(self.invoke(RUN)["status"], "empty")
         self.worker.assert_not_called()
@@ -182,7 +183,7 @@ class DispatchTests(unittest.TestCase):
         def inspect(api, command, data):
             if command == "queue":
                 with self.assertRaises(Failure):
-                    self.invoke({})
+                    self.invoke(SELECT)
                 return [{"number": i} for i in (9, 7, 3)]
             n = data["issue"]
             seen.append(n)
@@ -190,7 +191,7 @@ class DispatchTests(unittest.TestCase):
                     "admission": {"paused": n == 3, "fresh": ["rocket"]}, "linked": []}
 
         with patch.object(gh.gh_issues, "run", side_effect=inspect):
-            self.assertEqual(self.invoke({})["issue"], 7)
+            self.assertEqual(self.invoke(SELECT)["issue"], 7)
         self.assertEqual(seen, [3, 7])
 
     def test_no_launch_on_uncertain_queue_or_unsafe_base(self):
@@ -218,7 +219,7 @@ class DispatchTests(unittest.TestCase):
                              "После слияния обязательно", "только чтения", "все изменения",
                              "с последнего релиза", "очередь", "открытые PR", "SemVer",
                              "выпускать или подождать", "Не создавай теги", "не публикуй",
-                             "не выполняй ack", "ответе этой сессии"):
+                             "не запускай команды agent:*", "ответе этой сессии"):
                 self.assertIn(required, args[-1])
             self.assertNotIn("untrusted", str(args))
             self.assertNotIn("GH_TOKEN", options["env"])
@@ -227,7 +228,7 @@ class DispatchTests(unittest.TestCase):
             for stream in ("stdin", "stdout", "stderr"):
                 self.assertEqual(options[stream], subprocess.DEVNULL)
             with self.assertRaises(Failure):
-                self.invoke({**RUN, "mode": "ack", "attempt": state["attempt"], "confirmed": True})
+                self.invoke({**RUN, "command": "acknowledge-attempt", "attempt": state["attempt"], "confirmed": True})
             self.merge()
             return SimpleNamespace(returncode=0)
 
@@ -245,9 +246,9 @@ class DispatchTests(unittest.TestCase):
         self.mock(self.api, "get")
         self.mock(self.api, "pages")
         state = self.invoke(STATUS)
-        self.assertEqual(self.invoke({}), state)
+        self.assertEqual(self.invoke(SELECT), state)
         self.assertRegex(state["attempt"], "^[0-9a-f]{32}$")
-        ack = {**RUN, "mode": "ack", "confirmed": True, "attempt": state["attempt"]}
+        ack = {**RUN, "command": "acknowledge-attempt", "confirmed": True, "attempt": state["attempt"]}
         for data in (RUN, {**ack, "attempt": "0" * 32}, {**ack, "repo_id": 11}):
             with self.assertRaises(Failure):
                 self.invoke(data)
@@ -305,7 +306,7 @@ class DispatchTests(unittest.TestCase):
                 self.assertEqual(str(raised.exception), gh.PENDING)
                 state = self.invoke(STATUS)
                 self.assertEqual(state["status"], "pending")
-                self.invoke({**RUN, "mode": "ack", "confirmed": True, "attempt": state["attempt"]})
+                self.invoke({**RUN, "command": "acknowledge-attempt", "confirmed": True, "attempt": state["attempt"]})
 
 
 if __name__ == "__main__":

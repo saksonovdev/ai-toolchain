@@ -1,0 +1,995 @@
+"""Привязка GitHub Apps и выбор роли для одной команды."""
+
+import base64
+import contextlib
+import ctypes
+import hmac
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import resource
+import select
+import signal
+import ssl
+import stat
+import subprocess
+import sys
+import termios
+import time
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_config import Failure, Store, git
+from http_transport import connection
+from gh_api import API, Forbidden, RateLimited, Rejected
+import gh_approvers
+
+
+ACCOUNT = b"github-app-private-key"
+ROLES = {
+    "develop": {
+        "metadata": "read", "contents": "write", "pull_requests": "write", "issues": "write",
+    },
+    "code-review": {"metadata": "read", "contents": "read", "pull_requests": "write"},
+}
+SETUP_MODE_ENV = "GH_APPS_NONINTERACTIVE"
+CONFIRM = ("GH_APPS_CONFIRM_ID", "GH_APPS_CONFIRM_VISIBILITY")
+MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
+REVIEW_WRITE = {"checks": "write"}
+WORKFLOWS_WRITE = {"workflows": "write"}
+WORKFLOW = ("approvers", "queue", "issue", "create-issue", "pause", "resume",
+            "assign", "commit", "push", "pr", "request-review", "review", "merge")
+REPO_ENV = "GH_APPS_REPOSITORY"
+WORKSTATION_ENV = "GH_APPS_WORKSTATION"
+ROLE_ENV = {
+    "develop": ("GH_APPS_DEVELOP_APP_ID", "GH_APPS_DEVELOP_PEM_PATH"),
+    "code-review": ("GH_APPS_CODE_REVIEW_APP_ID", "GH_APPS_CODE_REVIEW_PEM_PATH"),
+}
+SETUP_ENV = (REPO_ENV, WORKSTATION_ENV, *(name for pair in ROLE_ENV.values() for name in pair))
+OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+REPO_INPUT = re.compile(
+    rf"(?P<https>(?i:https://github\.com/))?"
+    rf"(?P<owner>{OWNER.pattern})/(?P<repository>{REPO.pattern})/?"
+)
+WORKSTATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}")
+PEM = re.compile(
+    rb"-----BEGIN ((?:RSA )?PRIVATE KEY)-----\r?\n"
+    rb"(?:[A-Za-z0-9+/=]+\r?\n)+-----END \1-----\r?\n?"
+)
+PEM_LIMIT = 32 * 1024
+SAFE_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+FILE_FLAGS = os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+class Terminated(BaseException):
+    pass
+
+
+def positive_id(value):
+    return type(value) is int and 0 < value < 2**63
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def valid_app_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value) and positive_id(int(value))
+
+
+def configuration(owner, repository, workstation, ids):
+    if not matches(OWNER, owner):
+        raise Failure("Недопустимое имя владельца GitHub. Укажите логин без @.")
+    if not matches(REPO, repository) or repository in {".", ".."}:
+        raise Failure("Недопустимое имя репозитория GitHub. Укажите только имя, без владельца и URL.")
+    if not matches(WORKSTATION, workstation):
+        raise Failure(
+            "Метка рабочего места: до 63 латинских букв, цифр, точек, дефисов или подчёркиваний."
+        )
+    if set(ids) != ROLES.keys() or not all(valid_app_id(i) for i in ids.values()):
+        raise Failure("Укажите положительный App ID для каждой из двух ролей.")
+    if len(set(ids.values())) != len(ROLES):
+        raise Failure("Для ролей нужны разные App ID.")
+    owner, repository, workstation = owner.lower(), repository.lower(), workstation.lower()
+    return {
+        "schema_version": 2,
+        "repository": {"owner": owner, "name": repository},
+        "workstation": workstation,
+        "apps": {
+            role: {
+                "app_id": ids[role],
+                "credentials": {
+                    "provider": "macos_keychain",
+                    "macos_keychain": {
+                        "service": f"gh/{owner}/{repository}/{role}/{workstation}/key-01",
+                        "account": ACCOUNT.decode("ascii"),
+                    },
+                },
+            }
+            for role in ROLES
+        },
+    }
+
+
+def preserve_extensions(cfg, old):
+    if "context" in old:
+        if not isinstance(old["context"], dict):
+            raise ValueError
+        cfg["context"] = old["context"]
+    for role in ROLES:
+        credentials = cfg["apps"][role]["credentials"]
+        for name, block in old["apps"][role]["credentials"].items():
+            if name not in credentials:
+                if not isinstance(block, dict):
+                    raise ValueError
+                credentials[name] = block
+
+
+def snapshot(store):
+    cfg, previous = store.snapshot()
+    if cfg is None:
+        return None, previous
+    try:
+        repository = cfg["repository"]
+        expected = configuration(
+            repository["owner"], repository["name"], cfg["workstation"],
+            {role: cfg["apps"][role]["app_id"] for role in ROLES},
+        )
+        preserve_extensions(expected, cfg)
+        if "approvers" in cfg:
+            record = binding(cfg)
+            if not record:
+                raise ValueError
+            gh_approvers.validate(cfg["approvers"], record["owner_id"], record["bots"])
+            expected["approvers"] = cfg["approvers"]
+        if type(cfg["schema_version"]) is int and cfg == expected:
+            return cfg, previous
+    except (ValueError, KeyError, TypeError, AttributeError, Failure):
+        pass
+    raise Failure("Проверьте формат манифеста GitHub и ссылки на Keychain. Файл не изменён.")
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError
+        result[key] = value
+    return result
+
+
+def finite(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError
+    return number
+
+
+def strict_json(raw):
+    result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
+                        parse_constant=finite, parse_float=finite)
+    # json.loads принимает одиночные суррогаты в escape-последовательностях.
+    json.dumps(result, ensure_ascii=False).encode("utf-8")
+    return result
+
+
+def identity(info):
+    return (info.st_dev, info.st_ino) if info is not None else None
+
+
+def read_tty_line(tty):
+    raw = tty.readline(4097)
+    if not raw.endswith(b"\n") or len(raw) > 4096:
+        raise Failure("Ввод прерван или строка слишком длинная.")
+    return raw
+
+
+def tty_line(tty, prompt, *, join_wrapped=False):
+    fd = tty.fileno()
+    os.write(fd, prompt.encode("utf-8"))
+    start, end = b"\x1b[200~", b"\x1b[201~"
+    raw = read_tty_line(tty)
+    if not raw.startswith(start):
+        if start in raw or end in raw:
+            raise Failure("Вставляйте значение целиком в пустое поле.")
+        if select.select([fd], [], [], 0)[0]:
+            raise Failure("Обнаружены дополнительные строки ввода. Вводите ответы по одному.")
+        return os.fsdecode(raw[:-1])
+    block = bytearray(raw[len(start):])
+    while end not in block and len(block) < 4096:
+        block.extend(read_tty_line(tty))
+    content, marker, after = bytes(block).partition(end)
+    if len(block) > 4096 or not marker or after != b"\n" or start in content:
+        raise Failure("Вставьте одно значение в пустое поле и нажмите Enter.")
+    if not join_wrapped:
+        if b"\n" in content or b"\r" in content:
+            raise Failure("Для этого поля нужна одна строка. Запустите настройку снова.")
+        return os.fsdecode(content)
+    fragments = [line.strip(" \t\r") for line in os.fsdecode(content).strip().split("\n")]
+    if not all(fragments):
+        raise Failure("Вставьте URL одного репозитория без пустых строк внутри.")
+    return "".join(fragments)
+
+
+def require_outside_checkout(parent_fd):
+    # Сравнение inode учитывает относительные пути, ссылки в родительских
+    # компонентах и нечувствительность файловой системы к регистру.
+    checkout = identity(os.stat("."))
+    directory = os.dup(parent_fd)
+    try:
+        while True:
+            current = identity(os.fstat(directory))
+            if current == checkout:
+                raise Failure("Укажите PEM вне рабочей копии Git.")
+            ancestor = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=directory)
+            os.close(directory)
+            directory = ancestor
+            if identity(os.fstat(directory)) == current:
+                return
+    finally:
+        os.close(directory)
+
+
+def read_pem(path):
+    try:
+        parent, name = os.path.split(os.path.expanduser(path))
+        parent_fd = os.open(parent or ".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            require_outside_checkout(parent_fd)
+            fd = os.open(name, os.O_RDONLY | FILE_FLAGS, dir_fd=parent_fd)
+        finally:
+            os.close(parent_fd)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                raise Failure("PEM должен быть обычным файлом текущего пользователя без жёстких ссылок.")
+            pem = stream.read(PEM_LIMIT + 1)
+    except (OSError, ValueError):
+        raise Failure("Не удалось открыть PEM. Символические ссылки запрещены.") from None
+    if len(pem) > PEM_LIMIT or not PEM.fullmatch(pem):
+        raise Failure("Нужен незашифрованный файл приватного ключа PEM.")
+    return pem
+
+
+def terminate(_signum, _frame):
+    raise Terminated
+
+
+@contextlib.contextmanager
+def handle_sigterm():
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+@contextlib.contextmanager
+def operator_tty():
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        raise Failure("Запустите настройку в своём терминале.") from None
+    # Не вычитываем следующий ответ в буфер Python до проверки очереди TTY.
+    with os.fdopen(fd, "rb", buffering=0) as tty:
+        if not os.isatty(tty.fileno()):
+            raise Failure("Запустите настройку в своём терминале.")
+        try:
+            os.write(fd, b"\x1b[?2004h")
+            yield tty
+        except BaseException:
+            # Не передаём остаток отклонённой вставки обратно в shell.
+            with contextlib.suppress(OSError, termios.error):
+                termios.tcflush(fd, termios.TCIFLUSH)
+            raise
+        finally:
+            with contextlib.suppress(OSError):
+                os.write(fd, b"\x1b[?2004l")
+
+
+def repository_input(text):
+    match = REPO_INPUT.fullmatch(text.strip())
+    if match is None:
+        raise Failure("Укажите URL репозитория на https://github.com или владелец/репозиторий.")
+    repository = match["repository"]
+    if match["https"] and repository.endswith(".git"):
+        repository = repository.removesuffix(".git")
+    if not repository or repository in {".", ".."}:
+        raise Failure("Укажите имя репозитория GitHub.")
+    return match["owner"], repository
+
+
+def app_id_input(role, text):
+    value = text.strip()
+    if not valid_app_id(value):
+        raise Failure(f"{role}: укажите положительный App ID.")
+    return value
+
+
+def setup_key(role, path):
+    try:
+        return read_pem(path)
+    except Failure as exc:
+        raise Failure(f"{role}: {exc}") from None
+
+
+def check_parameters(environ):
+    if any(name.startswith("GH_APPS_") and name not in (SETUP_MODE_ENV, *SETUP_ENV, *CONFIRM) for name in environ):
+        raise Failure("Неизвестный параметр GH_APPS_*. Проверьте имена переменных.")
+    if any(name in environ for name in CONFIRM):
+        if not valid_app_id(environ.get(CONFIRM[0])) or environ.get(CONFIRM[1]) not in ("public", "private"):
+            raise Failure("Укажите вместе GH_APPS_CONFIRM_ID и GH_APPS_CONFIRM_VISIBILITY (public или private).")
+
+
+def setup_from_env(environ):
+    check_parameters(environ)
+    mode = environ.get(SETUP_MODE_ENV)
+    if mode is None and not any(name in environ for name in SETUP_ENV):
+        return None
+    if mode != "1":
+        raise Failure(f"Для настройки через окружение укажите {SETUP_MODE_ENV}=1.")
+    missing = [name for name in SETUP_ENV if not environ.get(name)]
+    if missing:
+        raise Failure("Укажите переменные: " + ", ".join(missing) + ".")
+    owner, repository = repository_input(environ[REPO_ENV])
+    ids = {role: app_id_input(role, environ[id_var]) for role, (id_var, _) in ROLE_ENV.items()}
+    cfg = configuration(owner, repository, environ[WORKSTATION_ENV].strip(), ids)
+    paths = {}
+    for role, (_, path_var) in ROLE_ENV.items():
+        path = environ[path_var]
+        if not path.strip() or "\n" in path or "\r" in path or path.lstrip().startswith("-----BEGIN "):
+            raise Failure(f"{path_var}: укажите путь к PEM-файлу, а не содержимое ключа.")
+        paths[role] = path
+    return cfg, paths
+
+
+def setup_input(tty):
+    owner, repository = repository_input(tty_line(
+        tty, "Репозиторий GitHub (ссылка HTTPS или владелец/репозиторий): ", join_wrapped=True,
+    ))
+    confirmation = tty_line(
+        tty, f"Выбран репозиторий GitHub: {owner.lower()}/{repository.lower()}. Подтвердите (да): ",
+    )
+    if confirmation.strip().casefold() != "да":
+        raise Failure("Репозиторий не подтверждён. Запустите настройку снова.")
+    workstation = tty_line(tty, "Метка рабочего места: ").strip()
+    ids = {
+        role: app_id_input(role, tty_line(tty, f"Укажите App ID для роли агента {role}: "))
+        for role in ROLES
+    }
+    cfg = configuration(owner, repository, workstation, ids)
+    keys = {}
+    for role in ROLES:
+        keys[role] = setup_key(role, tty_line(tty, f"Укажите путь к PEM-файлу для роли агента {role}: "))
+    return cfg, keys
+
+
+def bind(lib, name, args, result=ctypes.c_int32):
+    function = getattr(lib, name)
+    function.argtypes = args
+    function.restype = result
+    return function
+
+
+class Keychain:
+    NOT_FOUND = -25300
+    DUPLICATE = -25299
+
+    def __init__(self):
+        p, u, s = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p
+        pp, up = ctypes.POINTER(p), ctypes.POINTER(u)
+        security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+        core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self.release = bind(core, "CFRelease", [p], None)
+        self.copy_default = bind(security, "SecKeychainCopyDefault", [pp])
+        self.interaction = bind(security, "SecKeychainSetUserInteractionAllowed", [ctypes.c_ubyte])
+        self.read = bind(security, "SecKeychainFindGenericPassword", [p, u, s, u, s, up, pp, pp])
+        self.free = bind(security, "SecKeychainItemFreeContent", [p, p])
+        self.add = bind(security, "SecKeychainAddGenericPassword", [p, u, s, u, s, u, s, pp])
+        self.default = p()
+
+    def __enter__(self):
+        if self.interaction(False) != 0 or self.copy_default(ctypes.byref(self.default)) != 0:
+            raise Failure("Не удалось открыть связку Keychain по умолчанию.")
+        return self
+
+    def __exit__(self, *_):
+        if self.default:
+            self.release(self.default)
+
+    def query(self, label):
+        service = label.encode("ascii")
+        length, data = ctypes.c_uint32(), ctypes.c_void_p()
+        result = self.read(
+            self.default, len(service), service, len(ACCOUNT), ACCOUNT,
+            ctypes.byref(length), ctypes.byref(data), None,
+        )
+        if result == self.NOT_FOUND:
+            return None
+        if result != 0:
+            raise Failure("Не удалось прочитать запись Keychain. Проверьте доступ к связке.")
+        try:
+            if not data or not 0 < length.value <= PEM_LIMIT:
+                raise Failure("Запись Keychain не содержит ожидаемый PEM.")
+            return ctypes.string_at(data, length.value)
+        finally:
+            if data:
+                self.free(None, data)
+
+    def create(self, label, pem):
+        service = label.encode("ascii")
+        result = self.add(
+            self.default, len(service), service, len(ACCOUNT), ACCOUNT, len(pem), pem,
+            None,
+        )
+        if result == self.DUPLICATE:
+            return False
+        if result != 0:
+            raise Failure("Не удалось добавить запись Keychain.")
+        return True
+
+
+def jwt_part(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def sign(pem, message):
+    if len(pem) > PEM_LIMIT or not PEM.fullmatch(pem):
+        raise Failure("В Keychain нет незашифрованного ключа PEM ожидаемого формата.")
+    read_end, write_end = os.pipe()
+    try:
+        # В коротком сообщении нет секрета. PEM читается только из stdin дочернего процесса.
+        try:
+            os.write(write_end, message)
+        finally:
+            os.close(write_end)
+        result = subprocess.run(
+            ["/usr/bin/openssl", "dgst", "-sha256", "-sign", "/dev/stdin",
+             "-passin", "pass:", "-sigopt", "rsa_padding_mode:pkcs1", f"/dev/fd/{read_end}"],
+            input=pem, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(read_end,),
+            env={**SAFE_ENV, "OPENSSL_CONF": "/dev/null"}, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise Failure("Не удалось подписать JWT через системный OpenSSL.") from None
+    finally:
+        os.close(read_end)
+    if result.returncode or not result.stdout:
+        raise Failure("OpenSSL не смог подписать JWT. Нужен незашифрованный ключ RSA.")
+    return result.stdout
+
+
+def app_jwt(app_id, pem):
+    now = int(time.time())
+    message = jwt_part(b'{"alg":"RS256","typ":"JWT"}') + b"." + jwt_part(
+        json.dumps({"iss": str(app_id), "iat": now - 60, "exp": now + 540}).encode("ascii")
+    )
+    return (message + b"." + jwt_part(sign(pem, message))).decode("ascii")
+
+
+def rate_limit_hint(response):
+    if response.status not in (403, 429):
+        return ""
+    retry = response.getheader("Retry-After")
+    exhausted = response.getheader("X-RateLimit-Remaining") == "0"
+    has_delay = isinstance(retry, str) and re.fullmatch(r"[0-9]{1,10}", retry)
+    if response.status == 403 and not exhausted and not has_delay:
+        return ""
+    hint = " Достигнут лимит запросов GitHub."
+    if has_delay:
+        return f"{hint} Подождите {int(retry)} с."
+    reset = response.getheader("X-RateLimit-Reset")
+    if exhausted and isinstance(reset, str) and re.fullmatch(r"[0-9]{1,10}", reset):
+        try:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(int(reset)))
+        except (OverflowError, OSError, ValueError):
+            return hint
+        return f"{hint} Сброс: {stamp}."
+    return hint
+
+
+class GitHub:
+    def __init__(self):
+        # Не используем SSLKEYLOGFILE и пути к CA из переменных окружения.
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        paths = ssl.get_default_verify_paths()
+        cafile, capath = paths.openssl_cafile, paths.openssl_capath
+        cafile = cafile if cafile and os.path.isfile(cafile) else None
+        capath = capath if capath and os.path.isdir(capath) else None
+        if not cafile and not capath:
+            raise Failure("Не найдено штатное хранилище корневых сертификатов Python.")
+        self.tls.load_verify_locations(cafile=cafile, capath=capath)
+
+    def call(self, step, method, path, credential, expected=200, payload=None, *, page=False):
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2026-03-10",
+            "User-Agent": "ai-toolchain-github-apps",
+        }
+        if credential is not None:
+            headers["Authorization"] = "Bearer " + credential
+        body = None
+        if payload is not None:
+            body = json.dumps(payload, allow_nan=False).encode("ascii")
+            headers["Content-Type"] = "application/json"
+        # http.client не перенаправляет запросы и не читает настройки gh.
+        try:
+            with connection("api.github.com", context=self.tls) as conn:
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+                if response.status != expected:
+                    message = f"{step}: неожиданный HTTP {response.status} от GitHub."
+                    hint = rate_limit_hint(response)
+                    if hint:
+                        raise RateLimited(message + hint)
+                    if (method == "POST" and response.status == 403
+                            and (path.endswith("/assignees") or path == "/graphql")):
+                        reason = strict_json(response.read(4097))
+                        if (isinstance(reason, dict) and reason.get("message") in
+                                ("Forbidden", "Resource not accessible by integration")
+                                and "errors" not in reason):
+                            raise Forbidden(message)
+                    error = Rejected if method == "POST" and response.status == 422 else Failure
+                    raise error(message)
+                if expected == 404:
+                    return None
+                links = [value for key, value in response.getheaders() if key.lower() == "link"]
+                if links and not page:
+                    raise Failure("Неполный ответ GitHub. Проверьте разбиение на страницы.")
+                if expected == 204:
+                    return None
+                # Compare включает патчи файлов даже при проверке одного коммита.
+                comparison = method == "GET" and re.fullmatch(
+                    r"/repos/[^/]+/[^/]+/compare/main\.\.\.[0-9a-f]{40}", path)
+                limit = (16 if page or comparison else 1) * 1024 * 1024
+                data = response.read(limit + 1)
+                if isinstance(response.length, int) and response.length:
+                    raise ValueError
+            if len(data) > limit:
+                raise ValueError
+            result = strict_json(data)
+            if page:
+                return result, ",".join(links) if links else None
+            if (method in ("POST", "DELETE") and "/labels" in path
+                    and isinstance(result, list) and all(isinstance(x, dict) for x in result)):
+                return result
+            if not isinstance(result, dict):
+                raise ValueError
+            return result
+        except (OSError, http.client.HTTPException, ValueError, RecursionError):
+            raise Failure(f"{step}: ошибка соединения или формата ответа GitHub.") from None
+
+
+def full_name(cfg):
+    return "{owner}/{name}".format(**cfg["repository"])
+
+
+def origin(repo):
+    allowed = {prefix + repo + suffix for prefix in (
+        "https://github.com/", "git@github.com:", "ssh://git@github.com/",
+    ) for suffix in ("", ".git")}
+    raw = git("config", "-z", "--get-all", "remote.origin.url")
+    value = raw.stdout.removesuffix(b"\0")
+    if raw.returncode or not value.isascii() or value.decode().lower() not in allowed:
+        raise Failure("Проверьте единственный URL origin: нужен указанный репозиторий на github.com.")
+    for flags in ((), ("--push",)):
+        effective = git("remote", "get-url", *flags, "--all", "origin")
+        if effective.returncode or effective.stdout != value + b"\n":
+            raise Failure("Проверьте URL чтения и записи origin. Исключите перенаправление Git.")
+    return value.decode("ascii")
+
+
+def binding(cfg):
+    context = cfg.get("context", {})
+    if "workflow" not in context:
+        return None
+    record = context["workflow"]
+    try:
+        bots = record["bots"]
+        if (record["repo"] == full_name(cfg) and positive_id(record["repo_id"])
+                and positive_id(record["owner_id"]) and record["visibility"] in ("public", "private")
+                and isinstance(record["origin"], str)
+                and record["app_ids"] == {role: cfg["apps"][role]["app_id"] for role in ROLES}
+                and bots.keys() == ROLES.keys()
+                and all(positive_id(bot["id"]) and isinstance(bot["login"], str)
+                        and bot["login"].endswith("[bot]") and matches(SLUG, bot["login"][:-5])
+                        for bot in bots.values())
+                and len({bot["id"] for bot in bots.values()}) == 2
+                and len({bot["login"].lower() for bot in bots.values()}) == 2):
+            return record
+    except (TypeError, KeyError, AttributeError):
+        pass
+    raise Failure("Проверьте идентификаторы в привязке. Повторите gh:connect-apps с подтверждением.")
+
+
+def check_origin(cfg):
+    url = origin(full_name(cfg))
+    record = binding(cfg)
+    if record and record["origin"] != url:
+        raise Failure("URL origin изменился. Повторите gh:connect-apps с подтверждением.")
+    return url
+
+
+def reject_public_app(app):
+    if "public" in app and app["public"] is not False:
+        raise Failure("Приложение не подтверждено как приватное.")
+
+
+def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=False, review=False,
+                check_public_access=True):
+    app_id = int(cfg["apps"][role]["app_id"])
+    rights = ROLES[role]
+    jwt = app_jwt(app_id, pem)
+    app = api.call("Приложение", "GET", "/app", jwt)
+    slug = app.get("slug")
+    if not positive_id(app.get("id")) or app["id"] != app_id:
+        raise Failure("GitHub вернул приложение с другим App ID.")
+    granted = app.get("permissions")
+    optional = {**MERGE_READ, **WORKFLOWS_WRITE} if role == "develop" else REVIEW_WRITE
+    if (not isinstance(granted, dict) or not rights.items() <= granted.items()
+            or not granted.items() <= {**rights, **optional}.items()):
+        raise Failure("Права приложения не совпадают с правами роли.")
+    if review:
+        if role != "code-review" or not target or not REVIEW_WRITE.items() <= granted.items():
+            raise Failure("Для публикации ревью проверьте привязку и право Checks: write у code-review.")
+        rights = {**rights, **REVIEW_WRITE}
+    if merge:
+        if role != "develop" or not MERGE_READ.items() <= granted.items():
+            raise Failure("Для merge проверьте права develop: checks, statuses и administration на чтение.")
+        rights = {**rights, **MERGE_READ}
+    if workflows:
+        if role != "develop" or not target or not WORKFLOWS_WRITE.items() <= granted.items():
+            raise Failure("Для изменения GitHub Actions нужно право Workflows: write у develop.")
+        rights = {**rights, **WORKFLOWS_WRITE}
+    if not matches(SLUG, slug):
+        raise Failure("GitHub не подтвердил имя приложения.")
+    reject_public_app(app)
+
+    repository = cfg["repository"]
+    repo = f"{repository['owner']}/{repository['name']}"
+    installation = api.call(f"Установка для {repo}", "GET", f"/repos/{repo}/installation", jwt)
+    installation_id = installation.get("id")
+    account = installation.get("account")
+    login = account.get("login") if isinstance(account, dict) else None
+    if (
+        not positive_id(installation_id)
+        or not positive_id(installation.get("app_id"))
+        or installation["app_id"] != app_id
+        or not isinstance(login, str) or login.lower() != repository["owner"]
+        or installation.get("repository_selection") != "selected"
+        or "suspended_at" not in installation or installation["suspended_at"] is not None
+    ):
+        raise Failure("GitHub не подтвердил активную установку приложения для выбранных репозиториев.")
+    if installation.get("permissions") != granted:
+        raise Failure("Права установки не совпадают с правами роли.")
+
+    # GET /app не обещает поле public. Публичный App доступен по slug без авторизации;
+    # 404 принимаем только после успешной проверки того же slug с токеном установки.
+    app_path = f"/apps/{slug}"
+    if check_public_access:
+        api.call("Публичная доступность приложения", "GET", app_path, None, expected=404)
+    scope_request = {"repository_ids": [target["repo_id"]]} if target else {"repositories": [repository["name"]]}
+    minted = api.call(
+        "Токен установки", "POST", f"/app/installations/{installation_id}/access_tokens", jwt,
+        expected=201, payload={**scope_request, "permissions": rights},
+    )
+    if minted.get("permissions") != rights or minted.get("repository_selection", "selected") != "selected":
+        raise Failure("GitHub выдал токен с неожиданными правами или областью доступа.")
+    token = minted.get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"ghs_[A-Za-z0-9_.-]{1,8192}", token):
+        raise Failure("GitHub не вернул токен установки ожидаемого формата.")
+    private_app = api.call("Видимость приложения для установки", "GET", app_path, token)
+    reject_public_app(private_app)
+    if not positive_id(private_app.get("id")) or private_app["id"] != app_id:
+        raise Failure("Не удалось подтвердить видимость приложения для установки.")
+    scope = api.call("Область токена", "GET", "/installation/repositories?per_page=2", token)
+    repos = scope.get("repositories")
+    count = scope.get("total_count")
+    if type(count) is not int or count != 1 or not isinstance(repos, list) or len(repos) != 1:
+        raise Failure("Токен установки должен открывать ровно один репозиторий.")
+    entry = repos[0]
+    visibility = target["visibility"] if target else "private"
+    if (
+        not isinstance(entry, dict)
+        or not positive_id(entry.get("id"))
+        or not isinstance(entry.get("full_name"), str)
+        or entry["full_name"].lower() != repo
+        or entry.get("private") is not (visibility == "private")
+        or entry.get("visibility", None if target else "private") != visibility
+    ):
+        raise Failure("Проверьте имя и видимость репозитория для токена установки.")
+    if not target:
+        return entry["id"], None, None, None
+
+    owner = entry.get("owner")
+    if (entry["id"] != target["repo_id"] or not isinstance(owner, dict)
+            or owner.get("type") != "User" or account.get("type") != "User"
+            or not positive_id(owner.get("id")) or not positive_id(account.get("id"))
+            or owner["id"] != account["id"] or owner["id"] != target.get("owner_id", owner["id"])
+            or not isinstance(owner.get("login"), str) or owner["login"].lower() != repository["owner"]):
+        raise Failure("Проверьте ID репозитория и владельца. Нужна личная учётная запись.")
+    bot = api.call("Бот приложения", "GET", f"/users/{slug}%5Bbot%5D", token)
+    if (bot.get("type") != "Bot" or not positive_id(bot.get("id"))
+            or not isinstance(bot.get("login"), str) or bot["login"].lower() != slug.lower() + "[bot]"):
+        raise Failure("Не удалось подтвердить бота. Проверьте GitHub App.")
+    identity = {"id": bot["id"], "login": bot["login"]}
+    if "bots" in target and target["bots"][role] != identity:
+        raise Failure("Бот изменился. Повторите gh:connect-apps с подтверждением.")
+    return entry["id"], owner["id"], identity, token
+
+
+def verify_both(api, cfg, keys, *, enrollment=None):
+    repository_id = None
+    target = enrollment or binding(cfg)
+    bots = {}
+    for role in ROLES:
+        try:
+            verified_id, owner_id, bot, _ = verify_role(api, cfg, role, keys[role], target=target)
+            if enrollment:
+                enrollment["owner_id"] = owner_id
+                bots[role] = bot
+            if repository_id is not None and repository_id != verified_id:
+                raise Failure("GitHub вернул другой идентификатор репозитория.")
+            repository_id = verified_id
+        except Failure as exc:
+            raise Failure(f"{role}: {exc}") from None
+    if enrollment:
+        cfg["context"] = {**cfg.get("context", {}), "workflow": {**enrollment, "bots": bots}}
+        binding(cfg)
+
+
+def get_keys(keychain, cfg):
+    found = {}
+    for role, entry in cfg["apps"].items():
+        try:
+            found[role] = keychain.query(entry["credentials"]["macos_keychain"]["service"])
+        except Failure as exc:
+            raise Failure(f"{role}: {exc}") from None
+    return found
+
+
+def install_keys(keychain, cfg, keys, existing, pending):
+    attempted_add = False
+    try:
+        for role, entry in cfg["apps"].items():
+            if existing[role] is None:
+                label = entry["credentials"]["macos_keychain"]["service"]
+                attempted_add = True
+                try:
+                    added = keychain.create(label, keys[role])
+                    if not added:
+                        found = keychain.query(label)
+                except Failure as exc:
+                    raise Failure(f"{role}: {exc}") from None
+                if not added:
+                    compare_keys(keys, {role: found}, require_present=True)
+        compare_keys(keys, get_keys(keychain, cfg), require_present=True)
+        pending.install()
+    except BaseException:
+        # Другая рабочая копия могла уже привязать эти записи. Не удаляем их
+        # даже при сбое до записи локального файла.
+        if attempted_add:
+            print(
+                "Записи Keychain не удалены. Проверьте gh:status; для повтора настройки "
+                "используйте те же параметры и те же PEM.",
+                file=sys.stderr,
+            )
+        raise
+
+
+def compare_keys(expected, existing, require_present=False):
+    for role, found in existing.items():
+        if found is None:
+            if require_present:
+                raise Failure(f"{role}: запись Keychain не найдена.")
+        elif not hmac.compare_digest(found, expected[role]):
+            raise Failure(
+                f"{role}: запись Keychain уже содержит другой PEM. Существующий ключ не заменён."
+            )
+
+
+def connect_apps():
+    provided = setup_from_env(os.environ)
+    store = Store("github")
+    old, previous = snapshot(store)
+    with handle_sigterm(), store.locked() as lock:
+        if provided is None:
+            with operator_tty() as tty:
+                cfg, keys = setup_input(tty)
+        else:
+            cfg, paths = provided
+            print(f"Выбран репозиторий GitHub: {cfg['repository']['owner']}/{cfg['repository']['name']}", file=sys.stderr)
+            keys = {role: setup_key(role, path) for role, path in paths.items()}
+        if old is not None:
+            preserve_extensions(cfg, old)
+        enrollment = None
+        if CONFIRM[0] in os.environ:
+            enrollment = {
+                "repo": full_name(cfg), "origin": origin(full_name(cfg)),
+                "repo_id": int(os.environ[CONFIRM[0]]), "visibility": os.environ[CONFIRM[1]],
+                "app_ids": {role: cfg["apps"][role]["app_id"] for role in ROLES},
+            }
+        else:
+            check_origin(cfg)
+        with Keychain() as keychain:
+            existing = get_keys(keychain, cfg)
+            compare_keys(keys, existing)
+            if enrollment:
+                verify_both(GitHub(), cfg, keys, enrollment=enrollment)
+                check_origin(cfg)
+            else:
+                verify_both(GitHub(), cfg, keys)
+            if (old and "approvers" in old and old["workstation"] == cfg["workstation"]
+                    and binding(old) == binding(cfg)):
+                cfg["approvers"] = old["approvers"]
+            if old == cfg and all(pem is not None for pem in existing.values()):
+                compare_keys(keys, get_keys(keychain, cfg), require_present=True)
+                if snapshot(store)[0] != cfg:
+                    raise Failure("Привязка изменилась. Повторите подключение.")
+                return
+            with store.stage(cfg, previous, lock) as pending:
+                install_keys(keychain, cfg, keys, existing, pending)
+
+
+def current_snapshot():
+    check_parameters(os.environ)
+    store = Store("github")
+    cfg, previous = snapshot(store)
+    if cfg is None:
+        raise Failure("Локальная привязка не найдена. Сначала запустите gh:connect-apps.")
+    check_origin(cfg)
+    return cfg, previous, store
+
+
+def current():
+    return current_snapshot()[0]
+
+
+def verify_current(cfg):
+    with Keychain() as keychain:
+        keys = get_keys(keychain, cfg)
+        for role, pem in keys.items():
+            if pem is None:
+                raise Failure(f"{role}: запись Keychain не найдена.")
+        verify_both(GitHub(), cfg, keys)
+
+
+def status():
+    cfg = current()
+    verify_current(cfg)
+    return binding(cfg)
+
+
+def approvers(data):
+    cfg, previous, store = current_snapshot()
+    record = binding(cfg)
+    if not record:
+        raise Failure("Сначала подтвердите ID и видимость репозитория через gh:connect-apps.")
+    if data:
+        if (data.keys() != {"repo_id", "confirmed", "approvers"} or data["confirmed"] is not True
+                or not positive_id(data["repo_id"]) or data["repo_id"] != record["repo_id"]):
+            raise Failure("Для замены передайте только текущий repo_id, confirmed: true и approvers.")
+        gh_approvers.validate(data["approvers"], record["owner_id"], record["bots"])
+        with handle_sigterm(), store.locked() as lock:
+            store.check_write(previous, lock)
+            verify_current(cfg)
+            check_origin(cfg)
+            cfg["approvers"] = data["approvers"]
+            with store.stage(cfg, previous, lock) as pending:
+                pending.install()
+    return {"repo_id": record["repo_id"], "owner_id": record["owner_id"], "approvers": cfg.get("approvers", [])}
+
+
+def workflow(command):
+    try:
+        raw = sys.stdin.buffer.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError
+        data = strict_json(raw)
+        if not isinstance(data, dict):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise Failure("Передайте в stdin один объект JSON в UTF-8 без повторов полей, до 1 МиБ.") from None
+
+    workflows = data.get("workflows", False)
+    if type(workflows) is not bool or ("workflows" in data and command not in ("push", "merge")):
+        raise Failure("Параметр workflows допускает только true или false для push и merge.")
+    if command == "approvers":
+        print(json.dumps(approvers(data)))
+        return
+    if "approvers" in data or "permissions" in data:
+        raise Failure("Настраивайте права допуска только через gh:approvers.")
+    cfg = current()
+    record = binding(cfg)
+    if not record:
+        raise Failure("Повторите gh:connect-apps с GH_APPS_CONFIRM_ID и GH_APPS_CONFIRM_VISIBILITY.")
+    if command in ("commit", "push"):
+        from gh_git import run
+    elif command in ("pr", "request-review", "review", "merge"):
+        from gh_pr import run
+    else:
+        from gh_issues import run
+
+    execute(cfg, record, run, command, data, local=command == "commit", workflows=workflows)
+
+
+def execute(cfg, record, run, command, data, *, local, workflows=False):
+    client = token = None
+    if not local:
+        if sys.platform != "darwin":
+            raise Failure("Для этих команд нужен macOS Keychain.")
+        role = "code-review" if command == "review" else "develop"
+        with Keychain() as keychain:
+            pem = keychain.query(cfg["apps"][role]["credentials"]["macos_keychain"]["service"])
+            if pem is None:
+                raise Failure(f"{role}: запись Keychain не найдена.")
+            client = GitHub()
+            _, _, _, token = verify_role(client, cfg, role, pem, target=record,
+                                         merge=command == "merge", workflows=workflows,
+                                         review=command == "review", check_public_access=False)
+        if current() != cfg:
+            raise Failure("Привязка изменилась. Повторите проверку.")
+    api = API(record, client, token, approvers=cfg.get("approvers", []))
+    try:
+        output = json.dumps(run(api, command, data), allow_nan=False, ensure_ascii=False)
+    except Failure as exc:
+        if token and token in str(exc):
+            raise Failure("Не удалось выполнить команду GitHub. Проверьте привязку.") from None
+        raise
+    if token and token in output:
+        raise Failure("Небезопасный ответ. Проверьте команду GitHub.")
+    print(output)
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] not in ("connect-apps", "status", *WORKFLOW):
+        print("Использование: gh-cli.py {connect-apps|status|" + "|".join(WORKFLOW) + "}", file=sys.stderr)
+        return 2
+    return guarded(invoke, argv[0])
+
+
+def invoke(command):
+    if sys.platform != "darwin" and command != "commit":
+        raise Failure("Для этих команд нужен macOS Keychain.")
+    if command == "connect-apps":
+        connect_apps()
+        print("Обе роли проверены и привязаны к Keychain. Исходные PEM не удалены.")
+    elif command == "status":
+        record = status()
+        if record:
+            print(f"develop и code-review: подтверждены {record['repo']}, "
+                  f"ID {record['repo_id']}, {record['visibility']}.")
+        else:
+            print("develop и code-review: доступ к одному приватному репозиторию подтверждён. "
+                  "Для новых команд повторите gh:connect-apps с подтверждением ID и видимости.")
+    else:
+        workflow(command)
+
+
+def guarded(action, *args):
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        action(*args)
+        return 0
+    except Failure as exc:
+        print(f"Ошибка: {exc}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("Проверка прервана.", file=sys.stderr)
+        return 130
+    except Terminated:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.raise_signal(signal.SIGTERM)
+        return 128 + signal.SIGTERM
+    except Exception:
+        # Исключения библиотек могут включать путь к ключу или заголовок запроса.
+        print("Не удалось завершить команду. Проверьте права на локальные файлы и системные зависимости.",
+              file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
