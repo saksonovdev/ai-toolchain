@@ -367,6 +367,44 @@ def labeled(api, section, role):
                 and gh_pr.bot(api, events[-1]["actor"], "develop"))
 
 
+def ci_step(api, data, checks):
+    lint = [r for r in checks if r["name"].casefold() == "lint"]
+    require(len({number(r["id"]) for r in checks}) == len(checks)
+            and all(r["head_sha"] == data["sha"] for r in checks)
+            and all(r["name"] == "lint" and number(r["app"]["id"]) == 15368 for r in lint),
+            "Сверьте источник, ID и SHA проверок lint.")
+    if not lint:
+        return "waiting-ci"
+    # У push и pull_request разные наборы проверок на одном SHA.
+    # Читаем публичные данные Actions без расширения прав App.
+    path = f"/repos/{api.repo}/actions/runs?head_sha={data['sha']}&per_page=100"
+    result = gh_runtime.GitHub().call("События CI", "GET", path, None)
+    workflows = [w for w in gh_pr.complete(result["workflow_runs"], result["total_count"])
+                 if w["path"] == ".github/workflows/ci.yml"]
+    suites = {number(w["check_suite_id"]): w for w in workflows}
+    require(len(suites) == len(workflows) == len({number(w["id"]) for w in workflows})
+            == len({w["event"] for w in workflows})
+            and all(w["event"] in ("push", "pull_request") and w["head_sha"] == data["sha"]
+                    and w["head_branch"] == f"ai/{data['issue']}"
+                    and number(w["head_repository"]["id"]) == api.repo_id
+                    and number(w["repository"]["id"]) == api.repo_id for w in workflows),
+            "Неоднозначные запуски CI. Сверьте события push и pull_request.")
+    jobs = {number(r["check_suite"]["id"]): r for r in lint}
+    require(len(jobs) == len(lint) and jobs.keys() <= suites.keys(), UNKNOWN)
+    for suite, workflow in suites.items():
+        if workflow["event"] == "pull_request":
+            require([p["number"] for p in workflow["pull_requests"]] == [data["pr"]], UNKNOWN)
+        if suite in jobs:
+            job = jobs[suite]
+            require(job["details_url"] == f"https://github.com/{api.repo}/actions/runs/"
+                    f"{workflow['id']}/job/{job['id']}", UNKNOWN)
+    if any(r["status"] != "completed" for r in [*checks, *workflows]):
+        return "waiting-ci"
+    require(jobs.keys() == suites.keys()
+            and all(jobs[k]["conclusion"] == w["conclusion"] for k, w in suites.items()), UNKNOWN)
+    return "merge" if all(r["conclusion"] == "success" for r in checks) else "fix-ci"
+
+
 def choose(api, ops, view, base, journal):
     admitted(view, ops.state)
     branch = f"ai/{ops.state['issue']}"
@@ -429,11 +467,7 @@ def choose(api, ops, view, base, journal):
             and threads["pageInfo"]["hasNextPage"] is False, STALE)
     if any(t["isResolved"] is not True for t in gh_pr.complete(threads["nodes"], threads["totalCount"])):
         return "check-threads"
-    lint = [r for r in checks if r["name"] == "lint"]
-    if not lint or any(r["status"] != "completed" for r in checks):
-        return "waiting-ci"
-    require(len(lint) == 1 and lint[0]["app"]["id"] == 15368, UNKNOWN)
-    return "merge" if all(r["conclusion"] == "success" for r in checks) else "fix-ci"
+    return ci_step(api, data, checks)
 
 
 def resume(api, attempt, cfg, base, oc):

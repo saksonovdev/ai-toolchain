@@ -260,6 +260,48 @@ class Reconciliation(unittest.TestCase):
         with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
             return rc.choose(self.api, ops, self.view, BASE, journal)
 
+    def test_choose_ci_on_push_and_pull_request(self):
+        payload = self.review_setup()
+        with rc.directory(self.target):
+            rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+        self.replace(rc.gh_pr, "graphql_pull").return_value = dict(
+            headRefOid=HEAD, baseRefOid=BASE,
+            reviewThreads=dict(pageInfo={"hasNextPage": False}, nodes=[], totalCount=0))
+        checks = self.replace(rc, "runs")
+        actions = self.replace(rc.gh_runtime, "GitHub").return_value.call
+        jobs, workflows = [], []
+        checks.return_value = self.api.runs.copy()
+        self.assertEqual(self.review_step(), "waiting-ci")
+        for i, event in enumerate(("push", "pull_request"), 1):
+            jobs.append(dict(id=i, name="lint", head_sha=HEAD, status="completed", conclusion="success",
+                             app={"id": 15368}, check_suite={"id": 10+i},
+                             details_url=f"https://github.com/example/work/actions/runs/{20+i}/job/{i}"))
+            workflows.append(dict(id=20+i, check_suite_id=10+i, path=".github/workflows/ci.yml",
+                                  event=event, head_sha=HEAD, head_branch="ai/7", status="completed",
+                                  conclusion="success", head_repository={"id": 11}, repository={"id": 11},
+                                  pull_requests=[{"number": 3}]))
+            checks.return_value = [*self.api.runs, *jobs]
+            actions.return_value = dict(total_count=i, workflow_runs=workflows)
+            self.assertEqual(self.review_step(), "merge")
+        actions.assert_called_with("События CI", "GET",
+                                   f"/repos/example/work/actions/runs?head_sha={HEAD}&per_page=100", None)
+        for job, workflow in zip(jobs, workflows):
+            with patch.dict(job, status="in_progress", conclusion=None):
+                self.assertEqual(self.review_step(), "waiting-ci")
+            with patch.dict(job, conclusion="failure"), patch.dict(workflow, conclusion="failure"):
+                self.assertEqual(self.review_step(), "fix-ci")
+            with patch.dict(job, app={"id": 99}):
+                self.assertRaises(rc.Failure, self.review_step)
+        for obj, change in ((jobs[1], dict(id=1)), (jobs[1], dict(check_suite={"id": 11})),
+                            (jobs[1], dict(head_sha=BASE)), (workflows[1], dict(event="push")),
+                            (workflows[1], dict(pull_requests=[{"number": 4}])),
+                            (workflows[0], dict(conclusion="failure")), (actions.return_value, dict(total_count=3))):
+            with patch.dict(obj, change):
+                self.assertRaises(rc.Failure, self.review_step)
+        checks.return_value.append(dict(self.api.runs[0], id=999))
+        self.assertRaises(rc.Failure, self.review_step)
+        self.assertEqual(len(self.api.writes), 3)
+
     def test_review_interruption_before_first_post(self):
         payload = self.review_setup()
         with rc.directory(self.target):
