@@ -480,8 +480,8 @@ mutation($id:ID!) {
 """
 
 
-def find_thread(reviewer, data, node, comment):
-    pr = graphql_pull(reviewer, data, THREADS)
+def find_thread(api, data, node, comment):
+    pr = graphql_pull(api, data, THREADS)
     require(pr["id"] == node and pr["state"] == "OPEN" and pr["headRefOid"] == data["sha"]
             and pr["baseRefOid"] == data["base_sha"], "Сменились вершины или состояние PR.")
     threads = pr["reviewThreads"]
@@ -493,7 +493,7 @@ def find_thread(reviewer, data, node, comment):
     return matches[0]
 
 
-def resolve_thread(api, reviewer, data, journal):
+def resolve_thread(api, data, journal):
     import gh_issues
     import gh_review
 
@@ -524,23 +524,25 @@ def resolve_thread(api, reviewer, data, journal):
             "Нужно исходное замечание code-review в этом PR.")
     root = text(comment["node_id"])
     gh_issues.authorize(api, data)
-    thread = find_thread(reviewer, data, node, root)
+    thread = find_thread(api, data, node, root)
     target = text(thread["id"])
     if thread["isResolved"] is True:
         return {"comment_id": comment_id, "status": "unchanged"}
-    require(thread["isResolved"] is False and thread["viewerCanResolve"] is True)
+    require(thread["isResolved"] is False)
+    require(thread.get("viewerCanResolve") is True,
+            "GitHub не подтвердил право develop закрыть обсуждение (viewerCanResolve).")
     try:
-        response = reviewer.send("POST", "/graphql", {"query": RESOLVE, "variables": {"id": target}})
+        response = api.send("POST", "/graphql", {"query": RESOLVE, "variables": {"id": target}})
         require(not response.get("errors") and response["data"]["resolveReviewThread"]["thread"]
                 == {"id": target, "isResolved": True})
-        actual = find_thread(reviewer, data, node, root)
+        actual = find_thread(api, data, node, root)
         require(actual["id"] == target and actual["isResolved"] is True)
     except (Failure, KeyError, TypeError, AttributeError, ValueError):
         raise Failure("Сверьте обсуждение и вершины PR в GitHub до повтора.") from None
     return {"comment_id": comment_id, "status": "resolved"}
 
 
-def run(api, command, data, *, reviewer=None):
+def run(api, command, data):
     try:
         sha(data["sha"])
         if command == "pr":
@@ -552,7 +554,7 @@ def run(api, command, data, *, reviewer=None):
             number(data["pr"])
             with gh_review.locked(api) as journal:
                 if command == "issue-resolve-thread":
-                    return resolve_thread(api, reviewer, data, journal)
+                    return resolve_thread(api, data, journal)
                 if command == "request-review":
                     return request_review(api, data, journal)
                 if command == "review":

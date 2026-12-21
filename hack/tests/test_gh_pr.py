@@ -168,26 +168,35 @@ class TestPR(unittest.TestCase):
         self.journal.latest.return_value = dict(status="success", event="APPROVE", head=HEAD, base=BASE)
         self.thread = dict(id="T", viewerCanResolve=True, isResolved=False, comments=connection(dict(id="C")))
         self.api.graph.update(id="PR", state="OPEN", reviewThreads=connection(self.thread))
-        self.reviewer = MagicMock(repo=self.api.repo)
+        original = self.api.send
 
         def send(method, path, payload):
             if payload["query"] == gh_pr.RESOLVE:
                 self.assertEqual(payload["variables"], {"id": "T"})
+                self.api.writes.append(payload)
+                if getattr(self, "lost", False):
+                    raise Failure("lost")
                 self.thread["isResolved"] = True
                 return dict(data=dict(resolveReviewThread=dict(thread=dict(id="T", isResolved=True))))
-            return self.api.send(method, path, payload)
+            return original(method, path, payload)
 
-        self.reviewer.send.side_effect = send
+        self.api.send = send
         self.input = dict(DATA, independent=True, fixed=True, comment_id=77, base_sha=BASE)
 
     def resolve(self):
-        return gh_pr.run(self.api, "issue-resolve-thread", self.input, reviewer=self.reviewer)
+        return gh_pr.run(self.api, "issue-resolve-thread", self.input)
 
     def test_resolve_only_once(self):
         self.thread_case()
         self.assertEqual(self.resolve()["status"], "resolved")
         self.assertEqual(self.resolve()["status"], "unchanged")
-        self.assertEqual(self.reviewer.send.call_count, 4)
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_author_cannot_resolve(self):
+        self.thread_case()
+        self.thread["viewerCanResolve"] = False
+        with self.assertRaisesRegex(Failure, "develop.*viewerCanResolve"):
+            self.resolve()
         self.assertFalse(self.api.writes)
 
     def test_refuse_unsafe_resolution(self):
@@ -207,11 +216,10 @@ class TestPR(unittest.TestCase):
 
     def test_unconfirmed_resolution(self):
         self.thread_case()
-        self.reviewer.send.side_effect = [dict(data=dict(repository=dict(pullRequest=self.api.graph))),
-                                          Failure("lost")]
+        self.lost = True
         with self.assertRaisesRegex(Failure, "Сверьте обсуждение"):
             self.resolve()
-        self.assertEqual(self.reviewer.send.call_count, 2)
+        self.assertEqual(len(self.api.writes), 1)
 
     def request_review(self):
         self.api.pr["node_id"] = "PR_3"

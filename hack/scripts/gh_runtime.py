@@ -918,7 +918,7 @@ def workflow(command):
 
 
 def execute(cfg, record, run, command, data, *, local, workflows=False):
-    client = token = reviewer = None
+    client = token = None
     if not local:
         if sys.platform != "darwin":
             raise Failure("Для этих команд нужен macOS Keychain.")
@@ -931,23 +931,16 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
             _, _, _, token = verify_role(client, cfg, role, pem, target=record,
                                          merge=command == "merge", workflows=workflows,
                                          review=command == "review", check_public_access=False)
-            if command == "issue-resolve-thread":
-                key = keychain.query(cfg["apps"]["code-review"]["credentials"]["macos_keychain"]["service"])
-                if key is None:
-                    raise Failure("code-review: запись Keychain не найдена.")
-                reviewer = verify_role(client, cfg, "code-review", key, target=record,
-                                       check_public_access=False)[3]
         if current() != cfg:
             raise Failure("Привязка изменилась. Повторите проверку.")
     api = API(record, client, token, approvers=cfg.get("approvers", []))
     try:
-        kwargs = {"reviewer": API(record, client, reviewer)} if reviewer else {}
-        output = json.dumps(run(api, command, data, **kwargs), allow_nan=False, ensure_ascii=False)
+        output = json.dumps(run(api, command, data), allow_nan=False, ensure_ascii=False)
     except Failure as exc:
-        if any(secret and secret in str(exc) for secret in (token, reviewer)):
+        if token and token in str(exc):
             raise Failure("Не удалось выполнить команду GitHub. Проверьте привязку.") from None
         raise
-    if any(secret and secret in output for secret in (token, reviewer)):
+    if token and token in output:
         raise Failure("Небезопасный ответ. Проверьте команду GitHub.")
     print(output)
 
