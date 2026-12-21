@@ -40,7 +40,8 @@ CONFIRM = ("GH_APPS_CONFIRM_ID", "GH_APPS_CONFIRM_VISIBILITY")
 MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
 REVIEW_WRITE = {"checks": "write"}
 WORKFLOWS_WRITE = {"workflows": "write"}
-WORKFLOW = ("approvers", "queue", "issue", "create-issue", "pause", "resume",
+RELEASE = ("release-check", "release-prepare", "release-publish")
+WORKFLOW = (*RELEASE, "approvers", "queue", "issue", "create-issue", "pause", "resume",
             "assign", "commit", "push", "pr", "request-review", "review", "issue-resolve-thread", "merge")
 REPO_ENV = "GH_APPS_REPOSITORY"
 WORKSTATION_ENV = "GH_APPS_WORKSTATION"
@@ -907,7 +908,9 @@ def workflow(command):
     record = binding(cfg)
     if not record:
         raise Failure("Повторите gh:apps:connect с GH_APPS_CONFIRM_ID и GH_APPS_CONFIRM_VISIBILITY.")
-    if command in ("commit", "push"):
+    if command in RELEASE:
+        from release import run
+    elif command in ("commit", "push"):
         from gh_git import run
     elif command in ("pr", "request-review", "review", "issue-resolve-thread", "merge"):
         from gh_pr import run

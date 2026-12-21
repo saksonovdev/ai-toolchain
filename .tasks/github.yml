@@ -1,6 +1,32 @@
 version: '3'
 
 tasks:
+  release:test:
+    desc: Проверить чистую копию Handbook без обращения к ключам Apps
+    silent: true
+    cmds:
+      - python3 -I -B hack/scripts/release-test.py
+
+  release:check:
+    desc: Сверить готовность Handbook на чистой main
+    silent: true
+    cmds:
+      - echo '{}' | sh hack/scripts/gh-cli.sh release-check
+
+  release:prepare:
+    desc: Подготовить CHANGELOG и описание с результатами приёмки из stdin
+    silent: true
+    interactive: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh release-prepare
+
+  release:publish:
+    desc: Сверить или опубликовать отдельно согласованный выпуск Handbook
+    silent: true
+    interactive: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh release-publish
+
   issue:resolve-thread:
     desc: Закрыть проверенное замечание code-review в связанном PR
     interactive: true
