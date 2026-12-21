@@ -160,6 +160,59 @@ class TestPR(unittest.TestCase):
         self.authorize = mock.start()
         self.addCleanup(mock.stop)
 
+    def thread_case(self):
+        self.api.pr["node_id"] = "PR"
+        self.api.reviews.insert(0, dict(id=45, user=self.api.bots["code-review"], state="CHANGES_REQUESTED"))
+        self.comment = dict(id=77, node_id="C", user=self.api.bots["code-review"], pull_request_review_id=45)
+        self.api.results[ROOT + "/pulls/comments/77"] = self.comment
+        self.journal.latest.return_value = dict(status="success", event="APPROVE", head=HEAD, base=BASE)
+        self.thread = dict(id="T", viewerCanResolve=True, isResolved=False, comments=connection(dict(id="C")))
+        self.api.graph.update(id="PR", state="OPEN", reviewThreads=connection(self.thread))
+        self.reviewer = MagicMock(repo=self.api.repo)
+
+        def send(method, path, payload):
+            if payload["query"] == gh_pr.RESOLVE:
+                self.assertEqual(payload["variables"], {"id": "T"})
+                self.thread["isResolved"] = True
+                return dict(data=dict(resolveReviewThread=dict(thread=dict(id="T", isResolved=True))))
+            return self.api.send(method, path, payload)
+
+        self.reviewer.send.side_effect = send
+        self.input = dict(DATA, independent=True, fixed=True, comment_id=77, base_sha=BASE)
+
+    def resolve(self):
+        return gh_pr.run(self.api, "issue-resolve-thread", self.input, reviewer=self.reviewer)
+
+    def test_resolve_only_once(self):
+        self.thread_case()
+        self.assertEqual(self.resolve()["status"], "resolved")
+        self.assertEqual(self.resolve()["status"], "unchanged")
+        self.assertEqual(self.reviewer.send.call_count, 4)
+        self.assertFalse(self.api.writes)
+
+    def test_refuse_unsafe_resolution(self):
+        self.thread_case()
+        for obj, change in [(self.comment, dict(user=self.api.bots["develop"])),
+                            (self.comment, dict(in_reply_to_id=5)), (self.input, dict(fixed=False)),
+                            (self.thread, dict(comments=connection(dict(id="C"), dict(id="D")))),
+                            (self.api.graph, dict(baseRefOid=HEAD)), (self.api.graph, dict(headRefOid=BASE)),
+                            (self.journal.latest.return_value, dict(status="pending")),
+                            (self.thread, dict(viewerCanResolve=False))]:
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(Failure):
+                self.resolve()
+        self.authorize.side_effect = Failure("stale")
+        with self.assertRaisesRegex(Failure, "stale"):
+            self.resolve()
+        self.assertFalse(self.thread["isResolved"])
+
+    def test_unconfirmed_resolution(self):
+        self.thread_case()
+        self.reviewer.send.side_effect = [dict(data=dict(repository=dict(pullRequest=self.api.graph))),
+                                          Failure("lost")]
+        with self.assertRaisesRegex(Failure, "Сверьте обсуждение"):
+            self.resolve()
+        self.assertEqual(self.reviewer.send.call_count, 2)
+
     def request_review(self):
         self.api.pr["node_id"] = "PR_3"
         return gh_pr.run(self.api, "request-review", dict(DATA, base_sha=BASE))

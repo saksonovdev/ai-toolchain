@@ -3,7 +3,7 @@ repos:
     hooks:
       - id: gitleaks-staged
         name: Gitleaks — staged-изменения
-        entry: task gitleaks:scan-staged
+        entry: task gitleaks:index:scan
         language: system
         stages: [pre-commit]
         pass_filenames: false

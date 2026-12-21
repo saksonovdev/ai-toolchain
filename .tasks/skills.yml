@@ -5,17 +5,17 @@ vars:
   SKILLS_CMD: 'npx --yes skills@{{.SKILLS_VERSION}}'
 
 tasks:
-  install:
+  project:install:
     desc: Установить проектные скиллы OpenCode из lock-файла
     cmds:
       - '{{.SKILLS_CMD}} install --frozen-lockfile --agent opencode'
 
-  list:
+  project:list:
     desc: Показать скиллы, установленные для проекта
     cmds:
       - '{{.SKILLS_CMD}} list'
 
-  remove:
+  project:remove:
     desc: Удалить локальные установки скиллов из lock-файла с подтверждением
     interactive: true
     cmds:

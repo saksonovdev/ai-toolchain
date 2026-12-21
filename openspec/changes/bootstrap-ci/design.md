@@ -19,10 +19,10 @@ GitHub Apps публикуют PR и независимую проверку `co
   shfmt и prek с поддержкой `install --git-dir` или pre-commit.
   В доверенной копии выполнить `task lint`
   для проверки OpenSpec и Markdown и заполнения кэша npm. Затем выполнить
-  `task githooks:precommit-install`. Нужен исполняемый файл хука, а не
+  `task githooks:precommit:install`. Нужен исполняемый файл хука, а не
   только регистрация в конфигурации Git. Не заменять существующие хуки.
-- `task gitleaks:scan-staged` проверяет индекс, а перед первой отправкой
-  `task gitleaks:scan-history` проверяет историю от `HEAD`.
+- `task gitleaks:index:scan` проверяет индекс, а перед первой отправкой
+  `task gitleaks:history:scan` проверяет историю от `HEAD`.
 
 ## Risks / Trade-offs
 

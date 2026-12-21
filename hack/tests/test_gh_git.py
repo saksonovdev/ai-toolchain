@@ -48,7 +48,7 @@ class GitWorkflow(unittest.TestCase):
         self.task = self.root / "task"
         self.hook = Path(".git/hooks/pre-commit")
         self.hook.parent.mkdir(exist_ok=True)
-        self.script(self.task, 'test "$*" = gitleaks:scan-staged\ntouch .git/scanned')
+        self.script(self.task, 'test "$*" = gitleaks:index:scan\ntouch .git/scanned')
         self.script(self.hook, 'test -z "${SKIP-}"\ntest -f .git/scanned\ntouch .git/checked')
         self.auth = Mock(return_value={"number": 1})
         auth = patch.object(gh_issues, "authorize", self.auth)

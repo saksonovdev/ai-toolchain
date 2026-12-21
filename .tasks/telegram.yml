@@ -1,18 +1,18 @@
 version: '3'
 
 tasks:
-  connect-bots:
+  bots:connect:
     desc: Подключить Telegram-ботов и сохранить токены в macOS Keychain
     interactive: true
     cmds:
       - 'sh hack/scripts/tg-cli.sh connect-bots {{shellQuote (default "" .CHANNELS)}}'
 
-  status:
+  bots:status:
     desc: Проверить известных Telegram-ботов или одного по TGBOT
     cmds:
       - 'sh hack/scripts/tg-cli.sh status {{shellQuote (default "" .TGBOT)}}'
 
-  setup-bots:
+  bots:setup:
     desc: Выбрать режимы read или write в каналах одного Telegram-бота
     interactive: true
     cmds:

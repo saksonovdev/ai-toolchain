@@ -9,8 +9,8 @@ GitHub и Telegram по-разному описывают доступ к Keycha
 ## What Changes
 
 - **BREAKING**: в `v0.1.0` заменить старые команды и `GH_DEVBOTS_*`
-  без псевдонимов. Публичный интерфейс: `gh:connect-apps`, `gh:status`,
-  `tg:connect-bots`, `tg:setup-bots`, `tg:status`.
+  без псевдонимов. Публичный интерфейс: `gh:apps:connect`, `gh:apps:status`,
+  `tg:bots:connect`, `tg:bots:setup`, `tg:bots:status`.
 - **BREAKING**: использовать манифесты v2 в `.local/config/`. Перенос
   данных существующей рабочей копии требует отдельного согласия владельца.
 - После сверки переноса убрать файлы и исключения v1. Хранилище не

@@ -7,7 +7,7 @@ vars:
     --ignore-gitleaks-allow --log-level error --exit-code 3
 
 tasks:
-  brew-install:
+  cli:install:
     desc: Установить Gitleaks через Homebrew
     preconditions:
       - sh: command -v {{.BREW_CMD}} >/dev/null 2>&1
@@ -15,16 +15,14 @@ tasks:
     cmds:
       - '{{.BREW_CMD}} install gitleaks'
 
-  scan-staged:
-    aliases: [':secrets:staged']
+  index:scan:
     desc: Проверить добавленные в индекс изменения на секреты
     cmds:
-      - task: scan
+      - task: git:scan
         vars:
           SCAN_MODE: staged
 
-  scan-history:
-    aliases: [':secrets:history']
+  history:scan:
     desc: Проверить историю Git от HEAD на секреты перед публикацией
     preconditions:
       - sh: test "$(git rev-parse --is-shallow-repository)" = false
@@ -32,16 +30,16 @@ tasks:
       - sh: git rev-parse --verify --quiet HEAD >/dev/null
         msg: В репозитории нет коммитов для проверки.
     cmds:
-      - task: scan
+      - task: git:scan
         vars:
           SCAN_MODE: history
 
-  scan:
+  git:scan:
     internal: true
     cmds:
       - |
         if ! command -v gitleaks >/dev/null 2>&1; then
-          echo 'Gitleaks не найден в PATH. Установите его: task gitleaks:brew-install.' >&2
+          echo 'Gitleaks не найден в PATH. Установите его: task gitleaks:cli:install.' >&2
           exit 1
         fi
         scratch=$(mktemp -d) || exit $?

@@ -265,7 +265,7 @@ class TelegramCLI(unittest.TestCase):
         self.assertFalse(self.fake.calls)
         self.invoke("connect-bots", "-1997852516353", rc=1, message="CHANNELS", unchanged=True)
         self.assertFalse(self.fake.calls)
-        self.invoke("setup-bot", rc=1, message="tg:setup-bots", unchanged=True)
+        self.invoke("setup-bot", rc=1, message="tg:bots:setup", unchanged=True)
         self.assertFalse(self.fake.calls)
 
     def test_status_all_filtered_and_no_fallback(self):

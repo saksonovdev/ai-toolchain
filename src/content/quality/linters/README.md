@@ -32,7 +32,7 @@ npx --yes markdownlint-cli2@0.18.1 src/content/quality/linters/README.md
 
 Ожидайте `Summary: 0 error(s)` и код `0`. Линтер проверяет оформление,
 например уровни заголовков, но не ссылки и команды. Для всех статей
-и корневых Markdown-файлов книги используйте `task markdown:lint`.
+и корневых Markdown-файлов книги используйте `task markdown:files:lint`.
 
 ## Проверьте YAML
 

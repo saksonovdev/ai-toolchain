@@ -7,8 +7,8 @@
 [Vale](https://vale.sh/) и запустите:
 
 ```shell
-task vale:install-dictionary
-task vale:lint
+task vale:dictionary:install
+task vale:prose:lint
 ```
 
 Первая команда скачивает словарь LibreOffice и сверяет SHA-256.
@@ -16,7 +16,7 @@ task vale:lint
 термины могут давать ложные срабатывания. Задача не входит в `task lint`
 и не заменяет вычитку.
 
-`task docker:check` проверяет активный локальный движок Docker и Buildx.
+`task docker:engine:check` проверяет активный локальный движок Docker и Buildx.
 Она не входит в `task lint` и не собирает образы. Учебная сборка из
 [главы о Docker](../../src/content/quality/docker/README.md) не связана
 с запуском сайта ai-toolchain.

@@ -755,6 +755,16 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(self.apps.log[3][2:5], (f"/apps/{role}", TOKEN, 200))
         with self.assertRaises(gh.Failure):
             self.invoke("queue")  # Токен сохранил лишние права merge.
+        app["/app/installations/111/access_tokens"]["permissions"] = gh.ROLES["develop"]
+        reviewer["/app/installations/112/access_tokens"]["permissions"] = gh.ROLES["code-review"]
+        self.keys.events.clear()
+        self.apps.log.clear()
+        with patch.dict(sys.modules, gh_pr=handler):
+            self.invoke("issue-resolve-thread", b'{}')
+        self.assertEqual(self.keys.events, [("query", label(r)) for r in ("develop", "code-review")])
+        self.assertEqual(handler.run.call_args.kwargs["reviewer"].repo_id, 20)
+        self.assertEqual([entry[-1]["permissions"] for entry in self.apps.log if entry[1] == "POST"],
+                         [gh.ROLES["develop"], gh.ROLES["code-review"]])
 
     def test_strict_input_before_storage(self):
         for raw in (b"", b"[]", b"{}{}", b'{"x":{"n":1,"n":2}}', b'{"x":NaN}', b'{"x":1e999}',

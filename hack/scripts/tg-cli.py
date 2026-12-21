@@ -365,7 +365,7 @@ def connect_one(store, initial):
             added = True
         number, name = identity(Telegram(account).request("getMe"))
         if any(b["bot_id"] == number for b in cfg["bots"]):
-            raise Failure("Этот бот уже подключён. Используйте tg:setup-bots.")
+            raise Failure("Этот бот уже подключён. Используйте tg:bots:setup.")
         default = yes(f"Выбирать бота {number} по умолчанию?", not cfg["bots"])
         credentials = {"provider": PROVIDER, PROVIDER: {"service": SERVICE, "account": account}}
         bot = dict(bot_id=number, pending_channels=queue, default=default, credentials=credentials)
@@ -474,10 +474,10 @@ def run(command, selector="", extra=""):
     if command == "connect-bots":
         return connect(store, channels(selector))
     if command not in ("status", "setup-bots"):
-        raise Failure("Используйте tg:connect-bots, tg:status или tg:setup-bots.")
+        raise Failure("Используйте tg:bots:connect, tg:bots:status или tg:bots:setup.")
     cfg, previous = store.snapshot()
     if cfg is None:
-        raise Failure("Сначала подключите бота: task tg:connect-bots.")
+        raise Failure("Сначала подключите бота: task tg:bots:connect.")
     validate(cfg)
     if command == "status":
         return status(cfg, selector)

@@ -1,8 +1,7 @@
 version: '3'
 
 tasks:
-  precommit-install:
-    aliases: [':hooks:install']
+  precommit:install:
     desc: Установить pre-commit-хук в текущем репозитории
     vars:
       PRECOMMIT_CMD:
@@ -14,7 +13,7 @@ tasks:
           fi
     preconditions:
       - sh: command -v gitleaks >/dev/null 2>&1
-        msg: Добавьте Gitleaks в PATH или запустите task gitleaks:brew-install.
+        msg: Добавьте Gitleaks в PATH или запустите task gitleaks:cli:install.
       - sh: test -n {{shellQuote .PRECOMMIT_CMD}}
         msg: Установите prek или pre-commit.
       - sh: test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"
@@ -39,7 +38,7 @@ tasks:
         "$runner" validate-config .pre-commit-config.yaml || exit $?
         set -- install --hook-type pre-commit
         if [ "$runner" = prek ]; then
-          # gh:commit проверяет исполняемый файл, а не регистрацию в Git.
+          # gh:commit:create проверяет исполняемый файл, а не регистрацию в Git.
           git_dir=$(git rev-parse --git-common-dir) || exit $?
           set -- "$@" --git-dir "$git_dir"
         fi

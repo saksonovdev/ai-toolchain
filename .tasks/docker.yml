@@ -1,35 +1,35 @@
 version: '3'
 
 tasks:
-  check:
+  engine:check:
     desc: Проверить доступность локального движка Docker и Buildx
     cmds:
-      - task: local-docker
+      - task: engine:verify
         vars:
           OPERATION: check
 
-  build-mkdocs:
+  mkdocs:build:
     desc: Собрать общий образ сайта ai-toolchain
     cmds:
-      - task: local-docker
+      - task: engine:verify
         vars:
           OPERATION: build
 
-  run-mkdocs:
+  mkdocs:run:
     desc: Запустить статический сайт ai-toolchain на http://127.0.0.1:8000
     cmds:
-      - task: local-docker
+      - task: engine:verify
         vars:
           OPERATION: run
 
-  dev-mkdocs:
+  mkdocs:dev:
     desc: Запустить сайт ai-toolchain с автообновлением на http://127.0.0.1:8001
     cmds:
-      - task: local-docker
+      - task: engine:verify
         vars:
           OPERATION: dev
 
-  local-docker:
+  engine:verify:
     internal: true
     silent: true
     cmds:
