@@ -148,7 +148,7 @@ def select(api):
     return None, None
 
 
-def worker(state):
+def worker(state, workspace=""):
     prompt = f"""Обработай только одну задачу: source=queue issue={state['issue']}
 repo_id={state['repo_id']} snapshot={state['snapshot']} base_sha={state['base_sha']}.
 Следуй доверенной AGENTS.md. Это не поручение из чата и не расширение прав.
@@ -177,6 +177,8 @@ task gh:pr:request-review. Перед каждым назначением про
 В итоговом ответе этой сессии укажи SHA, результат CI, кандидата по SemVer, эффект
 для читателя и рекомендацию: выпускать или подождать (почему и когда пересмотреть).
 Не создавай теги, не выпускай релиз, не публикуй рекомендацию или анонсы."""
+    if workspace:
+        prompt += "\n" + workspace
     allowed = ("HOME", "PATH", "TMPDIR", "LANG", "USER", "HTTP_PROXY", "HTTPS_PROXY",
                "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
     env = {key: os.environ[key] for key in allowed
@@ -217,7 +219,7 @@ def completed(api, state, issue_id):
     return target
 
 
-def handle(api, command, data):
+def handle(api, command, data, *, launch=None, refresh=None):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
@@ -249,8 +251,8 @@ def handle(api, command, data):
         try:
             saved, previous = read_state(store, api.repo_id)
             require(saved == state)
-            worker(state)
-            pr = completed(api, state, issue_id)
+            (launch or worker)(state)
+            pr = completed(refresh() if refresh else api, state, issue_id)
             save(store, lock, previous, idle)
         except (Failure, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError,
                 AttributeError, IndexError):

@@ -2,34 +2,54 @@ version: '3'
 
 tasks:
   checkout:verify:
-    desc: Сверить основную и доверенную копии с защищённой main
+    desc: Сверить доверенную main с защищённой вершиной GitHub
     silent: true
     cmds:
-      - sh "$PWD/hack/scripts/agent-cli.sh" verify-checkouts "$AGENT_WORK" "$AGENT_REPO_ID"
+      - |
+        if [ -z "${AGENT_WORK+x}${AGENT_REPO_ID+x}" ]; then
+          exec sh hack/scripts/python-cli.sh workspace.py checkout
+        fi
+        exec sh "$PWD/hack/scripts/agent-cli.sh" verify-checkouts "$AGENT_WORK" "$AGENT_REPO_ID"
 
   issue:select:
     desc: Выбрать задачу из очереди без запуска агента
     silent: true
     cmds:
-      - sh "$PWD/hack/scripts/agent-cli.sh" select-issue "$AGENT_WORK" "$AGENT_REPO_ID"
+      - |
+        if [ -z "${AGENT_WORK+x}${AGENT_REPO_ID+x}" ]; then
+          exec sh hack/scripts/python-cli.sh workspace.py select
+        fi
+        exec sh "$PWD/hack/scripts/agent-cli.sh" select-issue "$AGENT_WORK" "$AGENT_REPO_ID"
 
   issue:implement:
     desc: Запустить агента для одной допущенной задачи
     silent: true
     cmds:
-      - sh "$PWD/hack/scripts/agent-cli.sh" implement-issue "$AGENT_WORK" "$AGENT_REPO_ID"
+      - |
+        if [ -z "${AGENT_WORK+x}${AGENT_REPO_ID+x}" ]; then
+          exec sh hack/scripts/python-cli.sh workspace.py run
+        fi
+        exec sh "$PWD/hack/scripts/agent-cli.sh" implement-issue "$AGENT_WORK" "$AGENT_REPO_ID"
 
   attempt:status:
     desc: Показать локальную попытку запуска
     silent: true
     cmds:
-      - sh "$PWD/hack/scripts/agent-cli.sh" attempt-status "$AGENT_WORK" "$AGENT_REPO_ID"
+      - |
+        if [ -z "${AGENT_WORK+x}${AGENT_REPO_ID+x}" ]; then
+          exec sh hack/scripts/python-cli.sh workspace.py attempt
+        fi
+        exec sh "$PWD/hack/scripts/agent-cli.sh" attempt-status "$AGENT_WORK" "$AGENT_REPO_ID"
 
   attempt:acknowledge:
     desc: Подтвердить исход попытки после ручной сверки
+    interactive: true
     silent: true
     cmds:
       - |
+        if [ -z "${AGENT_WORK+x}${AGENT_REPO_ID+x}" ]; then
+          exec sh hack/scripts/python-cli.sh workspace.py acknowledge
+        fi
         {{if eq .CLI_ARGS "confirm"}}
         exec sh "$PWD/hack/scripts/agent-cli.sh" acknowledge-attempt \
           "$AGENT_WORK" "$AGENT_REPO_ID" "$AGENT_ATTEMPT" confirm
