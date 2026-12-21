@@ -26,7 +26,7 @@ tasks:
       - sh hack/scripts/gh-cli.sh queue
 
   dispatch:
-    desc: Просмотреть очередь, запустить одну задачу или сверить попытку запуска
+    desc: Проверить main, просмотреть очередь, запустить задачу или сверить попытку
     interactive: true
     silent: true
     cmds:

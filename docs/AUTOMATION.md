@@ -140,7 +140,9 @@ CLI дополнительно сверяет одобрение и послед
 trusted=/absolute/path/to/trusted
 work=/absolute/path/to/work
 repo_id=123456789
-/bin/sh "$trusted/hack/scripts/dispatch-issue.sh" "$work" "$repo_id" preview
+dispatch="$trusted/hack/scripts/dispatch-issue.sh"
+/bin/sh "$dispatch" "$work" "$repo_id" check-main || exit 1
+/bin/sh "$dispatch" "$work" "$repo_id" preview
 ```
 
 Сверьте ответ с [правилами допуска](tools/github.md#выбор-задачи-и-пауза).
