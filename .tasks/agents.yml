@@ -1,31 +1,31 @@
 version: '3'
 
 tasks:
-  verify-checkouts:
+  checkout:verify:
     desc: Сверить основную и доверенную копии с защищённой main
     silent: true
     cmds:
       - sh "$PWD/hack/scripts/agent-cli.sh" verify-checkouts "$AGENT_WORK" "$AGENT_REPO_ID"
 
-  select-issue:
+  issue:select:
     desc: Выбрать задачу из очереди без запуска агента
     silent: true
     cmds:
       - sh "$PWD/hack/scripts/agent-cli.sh" select-issue "$AGENT_WORK" "$AGENT_REPO_ID"
 
-  implement-issue:
+  issue:implement:
     desc: Запустить агента для одной допущенной задачи
     silent: true
     cmds:
       - sh "$PWD/hack/scripts/agent-cli.sh" implement-issue "$AGENT_WORK" "$AGENT_REPO_ID"
 
-  show-attempt:
+  attempt:status:
     desc: Показать локальную попытку запуска
     silent: true
     cmds:
-      - sh "$PWD/hack/scripts/agent-cli.sh" show-attempt "$AGENT_WORK" "$AGENT_REPO_ID"
+      - sh "$PWD/hack/scripts/agent-cli.sh" attempt-status "$AGENT_WORK" "$AGENT_REPO_ID"
 
-  acknowledge-attempt:
+  attempt:acknowledge:
     desc: Подтвердить исход попытки после ручной сверки
     silent: true
     cmds:

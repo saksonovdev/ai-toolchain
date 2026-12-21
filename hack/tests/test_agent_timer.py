@@ -62,7 +62,7 @@ class AgentTimerTest(unittest.TestCase):
         for args in (
             ("implement-issue", alias, "123"), ("implement-issue", ".", "123"),
             ("select-issue", self.work, "01"), ("select-issue", self.work, "REPOSITORY_ID"),
-            ("show-attempt", self.work),
+            ("attempt-status", self.work),
         ):
             with self.subTest(args=args):
                 proc = self.invoke("/bin/sh", self.wrapper, *args)
@@ -74,9 +74,12 @@ class AgentTimerTest(unittest.TestCase):
         shutil.copyfile(project / "Taskfile.yml", self.trusted / "Taskfile.yml")
         shutil.copytree(project / ".tasks", self.trusted / ".tasks")
         env = dict(os.environ, AGENT_WORK=str(self.work), AGENT_REPO_ID="123", AGENT_ATTEMPT="a" * 32)
-        for action in ("select-issue", "show-attempt", "implement-issue", "verify-checkouts",
-                       "acknowledge-attempt"):
-            cmd = ["task", "agent:" + action]
+        for task, action in (
+            ("issue:select", "select-issue"), ("attempt:status", "attempt-status"),
+            ("issue:implement", "implement-issue"), ("checkout:verify", "verify-checkouts"),
+            ("attempt:acknowledge", "acknowledge-attempt"),
+        ):
+            cmd = ["task", "agent:" + task]
             expected = [str(self.work), action, "123"]
             if action == "acknowledge-attempt":
                 blocked = subprocess.run(cmd, cwd=self.trusted, env=env, capture_output=True, timeout=10)

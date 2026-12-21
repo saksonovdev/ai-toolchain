@@ -335,8 +335,8 @@ printf '%s\n' '{}' | task gh:queue
 описаны в разделе [Команды агентов](../AUTOMATION.md#команды-агентов).
 
 Журнал `.local/config/github-dispatch/manifest.json` хранит `idle` или
-`pending`. Во время работы диспетчер удерживает блокировку. `agent:show-attempt`
-позволяет узнать номер issue и `attempt` даже во время запуска.
+`pending`. Во время работы диспетчер удерживает блокировку.
+`agent:attempt:status` показывает номер issue и `attempt` даже во время запуска.
 Заголовок сессии — `queue #<номер> <attempt>`.
 
 Код выхода OpenCode не подтверждает слияние. Для ответа `completed`
@@ -356,7 +356,7 @@ printf '%s\n' '{}' | task gh:queue
 cd /absolute/path/to/trusted || exit 1
 export AGENT_WORK=/absolute/path/to/work
 export AGENT_REPO_ID=123456789
-task agent:show-attempt
+task agent:attempt:status
 ```
 
 Убедитесь, что сессия завершилась, и сопоставьте запись с GitHub.
@@ -366,12 +366,12 @@ task agent:show-attempt
 не подтверждайте попытку.
 
 Только после сверки оператор может подтвердить попытку в том же терминале.
-Замените `ATTEMPT_ID` на точный `attempt` из `agent:show-attempt`.
+Замените `ATTEMPT_ID` на точный `attempt` из `agent:attempt:status`.
 Команда меняет локальный журнал.
 Не поручайте её исполнителю.
 
 ```shell
-AGENT_ATTEMPT=ATTEMPT_ID task agent:acknowledge-attempt -- confirm
+AGENT_ATTEMPT=ATTEMPT_ID task agent:attempt:acknowledge -- confirm
 ```
 
 Это не слияние, не повтор публикации и не снятие `agent:paused`.

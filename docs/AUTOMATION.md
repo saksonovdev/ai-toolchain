@@ -139,25 +139,25 @@ CLI дополнительно сверяет одобрение и послед
 ```shell
 export AGENT_WORK=/absolute/path/to/work
 export AGENT_REPO_ID=123456789
-task agent:verify-checkouts
-task agent:show-attempt
-task agent:select-issue
+task agent:checkout:verify
+task agent:attempt:status
+task agent:issue:select
 ```
 
-- `agent:verify-checkouts` находит единственное дерево `main` через
+- `agent:checkout:verify` находит единственное дерево `main` через
   `git worktree list`. Оно должно отличаться от каталога CLI. В обеих
   копиях нужна чистая `main`, а `HEAD` и локальная `origin/main` должны
   совпадать с защищённой `main` на GitHub. Ответ `clean` содержит
   `repo_id` и `sha`. Команда не обновляет ссылки и не читает журнал.
-- `agent:show-attempt` читает локальный журнал без сети и Keychain.
+- `agent:attempt:status` читает локальный журнал без сети и Keychain.
   `pending` означает, что новую задачу брать нельзя.
-- `agent:select-issue` выбирает первую допущенную задачу по возрастанию
+- `agent:issue:select` выбирает первую допущенную задачу по возрастанию
   номера. Ответ `preview` содержит номер и снимок; `empty` означает,
   что кандидатов нет. При `pending` команда возвращает текущую попытку.
-- `agent:implement-issue` заново выбирает задачу и запускает исполнителя.
+- `agent:issue:implement` заново выбирает задачу и запускает исполнителя.
   Сама копия исполнителя должна быть на актуальной чистой `main`.
   Проверка соседнего дерева этого условия не отменяет.
-- `agent:acknowledge-attempt` доступна оператору только
+- `agent:attempt:acknowledge` доступна оператору только
   [после сверки](tools/github.md#восстановление-после-прерывания).
 
 При обновлении замените вызовы `gh:dispatch` командами `agent:*`.
