@@ -761,10 +761,10 @@ class WorkflowTests(unittest.TestCase):
         self.apps.log.clear()
         with patch.dict(sys.modules, gh_pr=handler):
             self.invoke("issue-resolve-thread", b'{}')
-        self.assertEqual(self.keys.events, [("query", label(r)) for r in ("develop", "code-review")])
-        self.assertEqual(handler.run.call_args.kwargs["reviewer"].repo_id, 20)
+        self.assertEqual(self.keys.events, [("query", label("develop"))])
+        self.assertEqual(handler.run.call_args.args[0].repo_id, 20)
         self.assertEqual([entry[-1]["permissions"] for entry in self.apps.log if entry[1] == "POST"],
-                         [gh.ROLES["develop"], gh.ROLES["code-review"]])
+                         [gh.ROLES["develop"]])
 
     def test_strict_input_before_storage(self):
         for raw in (b"", b"[]", b"{}{}", b'{"x":{"n":1,"n":2}}', b'{"x":NaN}', b'{"x":1e999}',
