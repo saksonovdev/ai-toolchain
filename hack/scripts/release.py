@@ -63,10 +63,26 @@ def editorial():
     start = plan.index("Решение владельца: `v0.1.0`")
     section = plan[start:plan.index("\n## ", start)]
     notes = (ROADMAP / "editorial-review.md").read_text(encoding="utf-8")
-    entries = re.findall(r"^\| ([AH]\d+) \|", notes, re.M)
-    require(len(entries) >= 13 and len(set(entries)) == len(entries))
-    return {"pending_pages": pending, "editorial_ids": entries,
-            "plan": re.findall(r"^- \[ \] (.*)", section, re.M)}
+    entries = re.findall(r"^\| ([AH]\d+) \| ([^|]+) \|", notes, re.M)
+    require(len(entries) >= 13 and len(dict(entries)) == len(entries))
+    resolved = set()
+    for group in re.findall(r"^\*\*([^*\n]+) — исправлен[аоы]?\.\*\*", notes, re.M):
+        for prefix, first, last in re.findall(r"([AH])(\d+)(?:–\1(\d+))?", group):
+            end = int(last or first)
+            require(int(first) <= end <= 999)
+            resolved.update(f"{prefix}{i}" for i in range(int(first), end + 1))
+    optional = {key for key, priority in entries if priority.strip() == "Необязательно"}
+    # H3 относится к дополнительному маршруту локальной модели.
+    optional.add("H3")
+    pending_notes = sorted(set(dict(entries)) - resolved - optional)
+    tasks = re.findall(r"^\s*- \[ \] (.*)", section, re.M)
+    # Эти три пункта закрываются проверкой SHA, отчётом и отдельным решением.
+    covered = {"Подготовить итоговый коммит с сайтом и повторить приёмку снимка.",
+               "Зафиксировать результаты обязательных проверок и ограничения.",
+               "Перед согласованной отправкой выполнить `task gitleaks:history:scan`"}
+    return {"pending_pages": pending, "editorial_ids": list(dict(entries)),
+            "resolved": sorted(resolved), "optional": sorted(optional - resolved),
+            "pending_notes": pending_notes, "plan": tasks, "pending_plan": sorted(set(tasks) - covered)}
 
 
 def ci(root, tip, branch):
@@ -103,9 +119,12 @@ def assess(api, data):
         history("merge-base", "--is-ancestor", base, tip)
     commits = history("rev-list", f"{base}..{tip}" if base else tip)
     blockers = [] if green else ["Проверьте CI на main"]
+    confirmed = TAG in stable.values() and matches(api, releases[TAG], tags[TAG])
+    if TAG in releases and not confirmed:
+        blockers.append("Сверьте описание и SHA первого выпуска через GitHub")
     report = {"sha": tip, "ci": green, "previous": previous, "commits": commits,
               "tags": tags, "issues": issues, "pulls": pulls, "blockers": blockers,
-              "tracking": TAG not in stable.values() or bool(issues)}
+              "tracking": not confirmed or bool(issues)}
     if previous:
         kinds = data.get("changes", {})
         require(isinstance(kinds, dict))
@@ -120,6 +139,10 @@ def assess(api, data):
             blockers.append("Для следующей версии сверьте эффект и приёмку по всей разнице")
     else:
         report.update(editorial(), candidate=TAG, effect=EFFECT)
+        if report["pending_notes"]:
+            blockers.append("Сверьте с #14 замечания: " + ", ".join(report["pending_notes"]))
+        if report["pending_plan"]:
+            blockers.append("Сверьте с #13 незакрытые пункты плана: " + "; ".join(report["pending_plan"]))
         if report["pending_pages"]:
             blockers.append("Завершите приёмку страниц владельцем")
         for key in (13, 14):
@@ -142,15 +165,23 @@ def accepted(data, tip):
             and isinstance(data.get("limitations"), str) and bool(data["limitations"].strip()))
 
 
+def description(api, tip):
+    body = f"{EFFECT}\n\n[Проверенный снимок](https://github.com/{api.repo}/tree/{tip})"
+    return {"tag_name": TAG, "target_commitish": tip, "name": f"Handbook {TAG}",
+            "body": body, "draft": False, "prerelease": False}
+
+
+def matches(api, release, tip):
+    return all(release.get(key) == value for key, value in description(api, tip).items())
+
+
 def materials(api, report, data):
     tip = report["sha"]
-    body = f"{EFFECT}\n\n[Проверенный снимок](https://github.com/{api.repo}/tree/{tip})"
-    payload = {"tag_name": TAG, "target_commitish": tip, "name": f"Handbook {TAG}",
-               "body": body, "draft": False, "prerelease": False}
+    payload = description(api, tip)
     binding = [api.repo_id, payload, data.get("checks"), data.get("limitations"),
                report["issues"], report["pulls"]]
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
-    report.update(changelog=f"## {TAG}\n\n{body}", release=payload,
+    report.update(changelog=f"## {TAG}\n\n{payload['body']}", release=payload,
                   approval=f"Разрешаю тег {TAG} и GitHub Release 0.1.0 на {tip} ({digest})")
     return payload
 
@@ -186,14 +217,16 @@ def run(api, command, data):
         if command == "release-prepare":
             require(report["previous"] is None, "Первый выпуск уже опубликован.")
             return report
-        require(command == "release-publish" and data.get("sha") == report["sha"])
+        require(command == "release-publish")
         tip = report["sha"]
         tag = report["tags"].get(TAG)
         if release is not None:
-            require(tag == tip and report["previous"] == TAG
-                    and all(release[key] == payload[key] for key in ("name", "body", "draft", "prerelease")),
+            require(tag is not None and tag == data.get("sha") and matches(api, release, tag)
+                    and report["previous"] is not None,
                     "Существующий выпуск отличается. Сверьте его вручную.")
-            return {"published": TAG, "sha": tip}
+            return {"published": TAG, "sha": tag}
+        require(report["previous"] is None and data.get("sha") == tip,
+                "Сменился SHA или появился обычный выпуск. Повторите оценку.")
         require(step != "release" and (step == "start" or tag == tip) and tag in (None, tip),
                 "Сверьте тег и выпуск через API перед повтором.")
         authorize(api, root, report, data)

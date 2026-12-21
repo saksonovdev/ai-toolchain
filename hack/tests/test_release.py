@@ -29,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
         for name, value in {
             "clean_main": Mock(return_value=TIP),
             "history": lambda *args: ["false"] if args[0] == "rev-parse" else [TIP],
-            "editorial": Mock(return_value={"pending_pages": []}),
+            "editorial": Mock(return_value={"pending_pages": [], "pending_plan": [], "pending_notes": []}),
             "GitHub": Mock(return_value=Mock(call=Mock(return_value=self.runs))),
         }.items():
             override = patch.object(r, name, value)
@@ -69,6 +69,38 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.publish(), {"published": r.TAG, "sha": TIP})
         self.publish()
         self.assertEqual(self.api.send.call_count, 2)
+
+    def test_tracking_after_main_moves(self):
+        self.publish()
+        with patch.object(r, "clean_main", return_value="b" * 40), \
+                patch.object(r, "ci", return_value=True), \
+                patch.object(self.api, "get", return_value={"commit": {"sha": "b" * 40}, "protected": True}):
+            self.assertFalse(r.run(self.api, "release-check", {})["tracking"])
+            self.assertEqual(self.publish()["sha"], TIP)
+            for key in ("body", "name", "target_commitish"):
+                original = self.releases[0].pop(key)
+                self.assertTrue(r.run(self.api, "release-check", {})["tracking"])
+                self.releases[0][key] = "другой текст"
+                self.assertTrue(r.run(self.api, "release-check", {})["tracking"])
+                self.releases[0][key] = original
+        self.assertEqual(self.api.send.call_count, 2)
+
+    def test_other_release_before_either_write(self):
+        self.tags.append({"name": "v0.2.0", "commit": {"sha": "b" * 40}})
+        self.releases.append({"tag_name": "v0.2.0", "draft": False, "prerelease": False,
+                              "published_at": "2026-12-21T12:00:00Z"})
+        self.data.update(changes={TIP: "feature"}, effect="Новый сценарий")
+        self.assertRaises(Failure, self.publish)
+        self.tags.append({"name": r.TAG, "commit": {"sha": TIP}})
+        self.assertRaises(Failure, self.publish)
+        self.api.send.assert_not_called()
+
+    def test_new_work_blocks_publication(self):
+        for key in ("pending_notes", "pending_plan"):
+            r.editorial.return_value[key] = ["H4"]
+            self.assertRaises(Failure, self.publish)
+            r.editorial.return_value[key] = []
+        self.api.send.assert_not_called()
 
     def test_interrupted_after_tag(self):
         def interrupt(*args):
@@ -130,3 +162,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(r.bump((1, 2, 3), ["fix", "feature"]), (1, 3, 0))
         self.assertEqual(r.bump((1, 2, 3), ["feature", "breaking"]), (2, 0, 0))
         self.assertEqual(r.bump((0, 2, 3), ["breaking"]), (0, 3, 0))
+
+
+class EditorialTests(unittest.TestCase):
+    def test_classification(self):
+        pages = "\n".join(f"| {i} | текст | 🟢 Принято |" for i in range(1, 34))
+        notes = "\n".join(f"| A{i} | Высокий |" for i in range(1, 11))
+        notes += ("\n**A1–A10, H1 и H2 — исправлены.**\n| H1 | глава |\n| H2 | глава |\n"
+                  "| H3 | модели |\n| H4 | Высокий |\n| A11 | Необязательно |")
+        plan = "Решение владельца: `v0.1.0`\n- [ ] Проверить переход\n## Далее"
+        with patch.object(Path, "read_text", side_effect=[pages, plan, notes]):
+            report = r.editorial()
+        self.assertEqual(report["pending_pages"], [])
+        self.assertEqual(report["pending_notes"], ["H4"])
+        self.assertEqual(report["optional"], ["A11", "H3"])
+        self.assertEqual(report["pending_plan"], ["Проверить переход"])
