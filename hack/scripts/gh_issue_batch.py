@@ -1,5 +1,6 @@
 """Просмотр выбранных issues и протокол с приложением владельца."""
 
+import hashlib
 import json
 import os
 import re
@@ -65,7 +66,7 @@ def apply(api, plan):
         with subprocess.Popen([APP], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               env={}, bufsize=0) as app:
             try:
-                send(app, dict(plan, issues=changes))
+                send(app, plan)
                 for entry in changes:
                     current = entry["number"]
                     receive(app, f"ready {current}")
@@ -88,13 +89,25 @@ def apply(api, plan):
     return plan
 
 
+def fingerprint(plan):
+    fields = [plan["repo"], str(plan["repoID"]), str(plan["ownerID"]),
+              "approve" if plan["approve"] else "revoke"]
+    fields.extend(f'{r["number"]}:{r["action"]}:{r["snapshot"]}' for r in plan["issues"])
+    return hashlib.sha256("\n".join(fields).encode()).hexdigest()
+
+
 def run(api, command, data):
     approve = command == "issue-approve"
     require(command in ("issue-approve", "issue-revoke"))
     rows = [row(inspect_issue(api, {"issue": n}), approve) for n in data["ids"]]
     plan = dict(repo=api.repo, repoID=api.repo_id, ownerID=api.owner_id,
                 approve=approve, issues=rows)
-    return apply(api, plan) if data["confirm"] else plan
+    plan["planID"] = fingerprint(plan)
+    if not data["confirm"]:
+        return plan
+    require(data.get("planID") == plan["planID"],
+            "План отсутствует или изменился. Повторите просмотр и сверьте ISSUE_PLAN.")
+    return apply(api, plan)
 
 
 def invoke(args):
@@ -105,7 +118,8 @@ def invoke(args):
     gh.check_origin(cfg)
     record = gh.binding(cfg)
     require(record, "Проверьте привязку GitHub Apps.")
-    gh.execute(cfg, record, run, args[0], {"ids": ids, "confirm": mode == "confirm"}, local=False)
+    gh.execute(cfg, record, run, args[0], {"ids": ids, "confirm": mode == "confirm",
+                                        "planID": os.environ.get("ISSUE_PLAN")}, local=False)
 
 
 def main(args):

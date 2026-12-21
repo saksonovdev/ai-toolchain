@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -14,6 +15,7 @@ struct Row: Decodable {
 }
 struct Plan: Decodable {
     let repo: String
+    let planID: String
     let repoID, ownerID: Int
     let approve: Bool
     let issues: [Row]
@@ -23,17 +25,27 @@ struct Plan: Decodable {
                              options: .regularExpression) != nil)
         try check(repoID > 0 && ownerID > 0 && (1...10).contains(issues.count))
         try check(Set(issues.map(\.number)).count == issues.count)
+        var fields = [repo, String(repoID), String(ownerID), approve ? "approve" : "revoke"]
         for row in issues {
             try check((1...999999999).contains(row.number) && row.id > 0)
-            try check(approve ? row.action == "add" && row.reaction == 0
-                              : row.action == "remove" && row.reaction > 0)
+            if row.action == "unchanged" {
+                try check(approve ? row.reaction > 0 : row.reaction == 0)
+            } else {
+                try check(approve ? row.action == "add" && row.reaction == 0
+                                  : row.action == "remove" && row.reaction > 0)
+            }
             try check(row.snapshot.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil)
+            fields.append("\(row.number):\(row.action):\(row.snapshot)")
         }
+        let hash = SHA256.hash(data: Data(fields.joined(separator: "\n").utf8))
+        try check(hash.map { String(format: "%02x", $0) }.joined() == planID)
     }
 
+    var changes: [Row] { issues.filter { $0.action != "unchanged" } }
+
     var reason: String {
-        let numbers = issues.map { "#\($0.number)" }.joined(separator: ", ")
-        return "\(approve ? "Добавить" : "Удалить") 🚀: \(repo) (\(repoID)) — \(numbers)"
+        let numbers = changes.map { "#\($0.number)" }.joined(separator: ", ")
+        return "\(approve ? "Добавить" : "Удалить") 🚀: \(repo) (\(repoID)) — \(numbers) · \(planID.prefix(16))"
     }
 }
 
@@ -167,7 +179,7 @@ struct ResultToken: Decodable { let access_token, error: String? }
 
 @MainActor func execute(_ plan: Plan) async throws {
     try plan.validate()
-    let summary = plan.issues.map { row in
+    let summary = plan.changes.map { row in
         let title = row.title.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
         return "#\(row.number) " + String(String.UnicodeScalarView(title)).prefix(70)
     }.joined(separator: "\n")
@@ -181,7 +193,7 @@ struct ResultToken: Decodable { let access_token, error: String? }
     guard let data = value as? Data, let token = String(data: data, encoding: .utf8),
           token.hasPrefix("ghu_") else { throw Stop.invalid }
     let deadline = Date().addingTimeInterval(300)
-    for row in plan.issues {
+    for row in plan.changes {
         print("ready \(row.number)")
         fflush(stdout)
         guard let line = readLine() else { throw Stop.invalid }

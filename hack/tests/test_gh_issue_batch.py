@@ -27,7 +27,23 @@ class BatchTest(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def call(self, cmd="approve", ids=(1,), confirm=True):
-        return batch.run(self.api, "issue-"+cmd, dict(ids=ids, confirm=confirm))
+        data = dict(ids=ids, confirm=False)
+        if confirm:
+            with patch.object(batch, "inspect_issue", side_effect=lambda api, d:
+                              self.inspect.return_value if self.inspect.side_effect is None
+                              else view(d["issue"], rocket=cmd == "revoke")):
+                data["planID"] = batch.run(self.api, "issue-"+cmd, data)["planID"]
+            data["confirm"] = True
+        return batch.run(self.api, "issue-"+cmd, data)
+
+    @patch.object(batch.subprocess, "Popen")
+    def test_discussion_changed_since_preview(self, app):
+        self.inspect.return_value = view()
+        plan = self.call(confirm=False)
+        self.inspect.return_value["snapshot"] = "b"*64
+        with self.assertRaisesRegex(batch.Failure, "ISSUE_PLAN"):
+            batch.run(self.api, "issue-approve", dict(ids=[1], confirm=True, planID=plan["planID"]))
+        app.assert_not_called()
 
     def test_strict_ids(self):
         self.assertEqual(batch.parse("2,1", "preview"), [2, 1])
