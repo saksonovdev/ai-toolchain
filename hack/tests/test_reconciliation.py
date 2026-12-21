@@ -1,0 +1,285 @@
+"""Прерывания в одной рабочей копии. Сеть и рабочие журналы не используются."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import local_config
+import reconciliation as rc
+import release
+import workspace
+from test_gh_review import BASE, DATA, HEAD, Fixture
+
+
+TIP = "c" * 40
+TREE = "d" * 40
+ISSUE = dict(number=7, id=77, title="Проверка", body="Цель", state="open", assignees=[])
+ATTEMPT = dict(status="pending", repo_id=11, issue=7, issue_id=77, attempt="a" * 32,
+               snapshot="b" * 64, base_sha=BASE)
+
+
+class Reconciliation(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.root = Path.cwd()
+        self.replace(local_config, "require_checkout")
+        self.replace(rc, "ROOT", self.root)
+        self.replace(rc, "TREES", self.root / "trees")
+        self.target = rc.TREES / "ai-7"
+        self.target.mkdir(parents=True)
+        (self.target / ".git").touch()
+        self.replace(rc.gh_runtime, "current", Mock(return_value={}))
+        self.git = self.replace(rc, "_git")
+        self.git.side_effect = self.local
+        self.api = Fixture()
+        self.api.bots = dict(self.api.bots, develop=dict(id=12, login="dev[bot]"))
+        self.api.pr.update(id=30, node_id="PR", user=self.api.bots["develop"],
+                           title="Тема", body="Closes #7")
+        self.api.pr["head"]["ref"] = "ai/7"
+        self.view = dict(issue=dict(ISSUE), snapshot=ATTEMPT["snapshot"], linked=[], pulls=[],
+                         history=[], actors={}, repo_id=11, admission=dict(fresh=["rocket"],
+                         paused=False, pause_at=None, fresh_resume=[]))
+        self.store = rc.Store("github-dispatch")
+        with self.store.locked() as lock:
+            rc.flow.save(self.store, lock, None, ATTEMPT)
+        with rc.directory(self.target):
+            rc.initialize(ATTEMPT, ISSUE, False)
+
+    def replace(self, module, name, *args):
+        p = patch.object(module, name, *args)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def local(self, *args):
+        return {"--show-toplevel": str(self.target), "--git-common-dir": str(self.root / ".git"),
+                "HEAD": "refs/heads/ai/7" if args[0] == "symbolic-ref" else HEAD,
+                "--ignore-submodules=none": "", HEAD + "^{tree}": TREE, TIP + "^{tree}": TREE}[args[-1]]
+
+    @contextmanager
+    def operations(self):
+        with rc.locked(ATTEMPT, {}) as journal:
+            yield journal
+
+    def test_interruption_before_effect_unknown_and_after_confirmation(self):
+        for command in ("assign", "commit", "push", "pr", "request-review", "review",
+                        "issue-resolve-thread", "merge"):
+            effect = dict(command=command, parent=HEAD)
+            with self.subTest(command=command), self.operations() as ops:
+                self.assertIsNone(ops.state["intent"])
+                ops.begin(effect)
+                with self.assertRaises(rc.Failure), self.operations():
+                    pass
+            with self.operations() as reopened:
+                self.assertEqual(reopened.state["intent"]["expected"], effect)
+                self.assertRaises(rc.Failure, reopened.begin, effect)
+                reopened.confirm()
+            with self.operations() as reopened:
+                self.assertEqual(reopened.last(command), effect)
+                self.assertRaises(rc.Failure, reopened.begin, effect)
+
+    def test_lost_assignment_and_stale_generation(self):
+        view = self.replace(rc, "read_view")
+        view.return_value = self.view
+        data = dict(issue=7, source="queue", cleared=True, generation=ATTEMPT["attempt"],
+                    snapshot=ATTEMPT["snapshot"])
+        writes = []
+
+        def lost(api, command, payload):
+            api.before_write()
+            writes.append(command)
+            self.view["issue"]["assignees"] = [api.bots["develop"]]
+            raise rc.Failure("Нет ответа")
+
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "assign", data, lost)
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "assign", data, lost)
+        with self.operations() as ops:
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, BASE, None, None, None), "confirmed")
+            ops.save(generation="d" * 32)
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "assign", data, lost)
+        self.assertEqual(writes, ["assign"])
+
+    def test_pause_revocation_and_changed_goal(self):
+        with self.operations() as ops:
+            for change in (dict(paused=True), dict(fresh=[]), dict(pause_at="now")):
+                view = dict(self.view, admission=dict(self.view["admission"], **change))
+                self.assertRaises(rc.Failure, rc.admitted, view, ops.state)
+            self.assertRaises(rc.Failure, rc.admitted, dict(self.view, issue=dict(ISSUE, body="Другое")), ops.state)
+
+    def test_lost_pr_then_request_then_new_base(self):
+        pr = self.api.pr
+        self.view.update(linked=[3], pulls=[dict(pr=pr, sha=HEAD, base_sha=BASE, reviews=[])])
+        self.replace(rc, "remote_head").return_value = HEAD
+        self.replace(self.api, "pages").return_value = [pr]
+        self.replace(rc.gh_history, "verify")
+        with self.operations() as ops:
+            ops.begin(dict(command="assign"))
+            ops.confirm()
+            ops.begin(dict(command="pr", parent=HEAD, sha=HEAD,
+                           metadata=rc.digest(dict(title=pr["title"], body=pr["body"]))))
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            def choose():
+                return rc.choose(self.api, ops, self.view, pr["base"]["sha"], journal)
+
+            pr["title"] = "Другая тема"
+            self.assertRaises(rc.Failure, choose)
+            pr["title"] = "Тема"
+            self.assertEqual(choose(), "confirmed")
+            self.assertEqual(choose(), "request-review")
+            ops.begin(dict(command="request-review", parent=HEAD, sha=HEAD, pr=3, base_sha=BASE))
+            self.replace(rc.gh_pr, "requested").return_value = True
+            self.assertEqual(choose(), "confirmed")
+            self.assertEqual(choose(), "independent-review")
+            self.view["pulls"][0]["base_sha"] = pr["base"]["sha"] = TIP
+            self.assertEqual(choose(), "request-review")
+            self.api.pages.return_value = [pr, pr]
+            self.assertRaises(rc.Failure, choose)
+        self.assertFalse(self.api.writes)
+
+    def test_dirty_worktree_preserved(self):
+        dirty = self.target / "unfinished"
+        dirty.write_text("Работа")
+        self.replace(rc, "remote_head").return_value = None
+        self.replace(self.api, "pages").return_value = []
+        self.git.side_effect = lambda *a: "?? unfinished" if a[0] == "status" else self.local(*a)
+        with self.operations() as ops:
+            ops.begin(dict(command="assign"))
+            ops.confirm()
+            self.assertEqual(rc.choose(self.api, ops, self.view, BASE, None), "inspect-worktree")
+        self.assertEqual(dirty.read_text(), "Работа")
+
+    def test_resume_only_once_in_same_session(self):
+        self.replace(rc.flow, "protected_main").return_value = BASE
+        self.replace(rc.gh_issues, "run").return_value = self.view
+        self.replace(self.api, "pages").return_value = []
+        self.git.side_effect = lambda *a: BASE if a == ("rev-parse", "HEAD") else self.local(*a)
+        calls = []
+        session = dict(id="ses_test", title="queue #7 " + ATTEMPT["attempt"], time={},
+                       location=dict(directory=str(self.target)))
+        active = {"ses_test": {"type": "running"}}
+
+        def oc(method, path, body=None):
+            if method == "get":
+                return active if path.endswith("/active") else [session]
+            calls.append(path)
+
+        def resume():
+            return rc.resume(self.api, ATTEMPT, {}, BASE, oc)
+
+        self.assertEqual(resume(), "waiting-worker")
+        active.clear()
+        self.assertEqual(resume(), "assign")
+        self.assertEqual(resume(), "waiting-worker")
+        self.assertEqual(calls, ["/api/session/ses_test/prompt"])
+        with self.operations() as ops:
+            self.assertNotEqual(ops.state["generation"], ATTEMPT["attempt"])
+
+    def test_lost_commit_push_and_resolution(self):
+        ident = "dev[bot] <12+dev[bot]@users.noreply.github.com>"
+        self.git.side_effect = lambda *a: (f"{BASE}\n{TREE}\n{ident}\n{ident}" if a[0] == "show"
+                                          else self.local(*a))
+        with self.operations() as ops:
+            ops.begin(dict(command="commit", parent=BASE, tree=TREE))
+        with self.operations() as ops:
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, None, None, None), "confirmed")
+            ops.begin(dict(command="push", parent=HEAD, sha=HEAD, expected=None))
+        with self.operations() as ops:
+            self.assertRaises(rc.Failure, rc.recover_effect, self.api, ops, self.view, HEAD, BASE, None, None)
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, HEAD, None, None), "confirmed")
+            rc.gh_history.verify(self.api, "ai/7", [HEAD], published=HEAD, issue=7)
+            ops.begin(dict(command="issue-resolve-thread", parent=HEAD, sha=HEAD, pr=3,
+                           base_sha=BASE, comment_id=4))
+        with self.operations() as ops:
+            self.replace(self.api, "get").return_value = {"node_id": "comment"}
+            self.replace(rc.gh_pr, "find_thread").return_value = {"isResolved": True}
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, HEAD, self.api.pr, None),
+                             "confirmed")
+        self.assertFalse(self.api.writes)
+
+    def test_lost_approval_only_finishes_matching_run(self):
+        self.api.lose = "/repos/example/work/pulls/3/reviews"
+        with self.operations() as ops:
+            ops.begin(dict(command="pr", sha=HEAD))
+            ops.confirm(pr=3)
+            self.assertRaises(rc.Failure, rc.gh_pr.run, self.api, "review", DATA)
+            with rc.gh_review.locked(self.api) as journal:
+                row = journal.latest(3)
+                ops.begin(dict(command="review", parent=HEAD, sha=HEAD, pr=3,
+                               base_sha=BASE, event="APPROVE", review_attempt=row["attempt"]))
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, HEAD, self.api.pr, journal),
+                             "recover-review")
+        self.view.update(linked=[3], pulls=[dict(pr=self.api.pr, sha=HEAD, base_sha=BASE,
+                                                reviews=self.api.reviews)])
+        self.replace(rc, "read_view").return_value = self.view
+        payload = dict(DATA, generation=ATTEMPT["attempt"], source="queue", issue=7,
+                       snapshot=self.view["snapshot"])
+        with rc.directory(self.target):
+            result = rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+            self.assertEqual(result["status"], "success")
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.reviews), 1)
+        self.assertEqual(len(self.api.writes), 3)
+        self.assertEqual(self.api.runs[0]["conclusion"], "success")
+
+    def test_late_merge_after_dispatcher_exit(self):
+        # Выдача уже сохранена, исходный процесс освободил блокировку.
+        with self.operations() as ops:
+            rc.gh_pr.run(self.api, "review", DATA)
+            rc.gh_history.record(self.api, "ai/7", HEAD)
+            rc.gh_history.record(self.api, "ai/7", HEAD, issue=7)
+            ops.begin(dict(command="pr", sha=HEAD))
+            ops.confirm(pr=3)
+            ops.begin(dict(command="merge", parent=HEAD, sha=HEAD, pr=3, base_sha=BASE))
+        self.replace(rc.flow, "clean_main").return_value = TIP
+        self.replace(rc.flow, "completed").return_value = 3
+        self.replace(rc.gh_pr, "graphql_pull").return_value = {"mergeCommit": {"oid": TIP}}
+        self.replace(rc, "runs").return_value = self.api.runs
+        ci = self.replace(release, "ci")
+        ci.return_value = True
+        original = self.api.get
+        commit = {"tree": {"sha": TREE}}
+
+        def get(path):
+            if path.endswith("/issues/7"):
+                return dict(ISSUE, state="closed")
+            if path.endswith("/branches/main"):
+                return dict(protected=True, commit=dict(sha=TIP))
+            if path.endswith("/git/commits/" + TIP):
+                return commit
+            return original(path)
+
+        self.api.get = get
+        self.replace(workspace, "REPO_ID", 11)
+        self.replace(workspace, "binding").return_value = ({}, {})
+        oc = self.replace(workspace, "oc")
+
+        def tick():
+            return workspace.tick(self.api, {"enabled": True}, TIP)
+
+        writes = self.api.writes.copy()
+        with self.store.locked():
+            self.assertRaises(rc.Failure, tick)
+        for obj, change in ((commit["tree"], dict(sha=BASE)), (self.api.pr["head"], dict(sha=BASE)),
+                            (self.api.pr["base"], dict(sha=TIP)), (self.api.reviews[0], dict(state="DISMISSED")),
+                            (self.api.runs[0], dict(conclusion="failure"))):
+            with patch.dict(obj, change):
+                self.assertRaises(rc.Failure, tick)
+                self.assertEqual(workspace.pending(), ATTEMPT)
+        ci.return_value = False
+        self.assertRaises(rc.Failure, tick)
+        self.assertEqual(workspace.pending(), ATTEMPT)
+        ci.return_value = True
+        self.assertEqual(tick(), "completed")
+        self.assertIsNone(workspace.pending())
+        self.assertEqual(writes, self.api.writes)
+        oc.assert_not_called()

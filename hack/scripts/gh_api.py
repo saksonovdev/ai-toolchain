@@ -94,6 +94,9 @@ class API:
                 or not (endpoint == "/graphql" or endpoint == prefix or endpoint.startswith(prefix + "/"))
                 or "\\" in unquote(endpoint) or any(p in (".", "..") for p in unquote(endpoint).split("/"))):
             raise Failure("Проверьте роль и путь запроса к выбранному репозиторию.")
+        if getattr(self, "before_write", None) and method != "GET" and (
+                endpoint != "/graphql" or payload["query"].lstrip().startswith("mutation")):
+            self.before_write()
         return self._client.call("Запрос GitHub", method, path, self.token,
                                  expected=expected, payload=payload, page=page)
 

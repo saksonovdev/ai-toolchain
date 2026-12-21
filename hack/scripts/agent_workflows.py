@@ -61,7 +61,8 @@ def read_state(store, repo_id):
             "Журнал относится к другой привязке GitHub. Проверьте его вручную.")
     if state == {"status": "idle", "repo_id": repo_id}:
         return None, previous
-    require(set(state) - {"retry"} == {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+    require(set(state) - {"retry", "issue_id"} == {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+            and ("issue_id" not in state or number(state["issue_id"]))
             and state.get("retry", True) is True
             and state["status"] == "pending"
             and number(state["issue"]) and hex_id(state["attempt"], 32)
@@ -220,7 +221,7 @@ def completed(api, state, issue_id):
     return target
 
 
-def handle(api, command, data, *, launch=None, refresh=None, retry=None):
+def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
@@ -254,12 +255,14 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None):
         require(clean_main(api) == base, "Вершина main изменилась. Повторите проверку очереди.")
         state = {**idle, **selected, "status": "pending", "base_sha": base,
                  "attempt": secrets.token_hex(16)}
+        if confirm_result:
+            state["issue_id"] = issue_id
         save(store, lock, previous, state)
         try:
             saved, previous = read_state(store, api.repo_id)
             require(saved == state)
             (launch or worker)(state)
-            pr = completed(refresh() if refresh else api, state, issue_id)
+            pr = (confirm_result or completed)(refresh() if refresh else api, state, issue_id)
             save(store, lock, previous, idle)
         except (Failure, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError,
                 AttributeError, IndexError):

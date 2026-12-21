@@ -144,7 +144,8 @@ urllib.request.urlopen = request
         self.mock(ws, "configure").return_value = {"enabled": True, "status": "active"}
         self.mock(ws, "retry_issue").return_value = 77
         self.mock(ws.flow, "clean_main").return_value = attempt["base_sha"]
-        self.mock(ws.flow, "completed").return_value = 8
+        self.mock(ws.flow.gh_issues, "run").return_value = {"snapshot": attempt["snapshot"], "issue": {"id": 77}}
+        self.mock(ws.reconciliation, "confirm_merge").return_value = 8
         launch = self.mock(ws, "launch")
         notify = self.mock(ws, "notify")
 

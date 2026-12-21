@@ -91,6 +91,8 @@ def _commit(api, data):
     _check_tree(tree)
     with tempfile.TemporaryDirectory() as tmp:
         _guard_hooks(Path(tmp), hooks)
+        if getattr(api, "before_write", None):
+            api.before_write()
         _git("-c", f"core.hooksPath={tmp}", "commit", "--file=-",
              f"--author={name} <{email}>", env=env, message=message.encode())
     sha = _sha(_git("rev-parse", "--verify", "HEAD"))
@@ -189,8 +191,16 @@ def _push(api, data):
                 commits = _owned(tmp, env, base, tip, f"{name} <{email}>")
                 gh_history.verify(api, branch, commits, published=expected, issue=issue)
         _check_pulls(api, data, branch, expected)
-        gh_issues.authorize(api, data)
+        # Снимок открытого PR относится к вершине до push.
+        current = dict(data, sha=expected) if "pr" in data and "base_sha" in data else data
+        gh_issues.authorize(api, current)
+        if getattr(api, "before_write", None):
+            api.before_write()
         _publish(api, tmp, env, ref, sha, expected)
+        if getattr(api, "before_write", None):
+            actual = api.get(f"/repos/{api.repo}/git/ref/heads/{branch}")
+            gh_pr.require(actual["ref"] == ref and actual["object"]["sha"] == sha
+                          and actual["object"]["type"] == "commit")
         gh_history.record(api, branch, sha, issue=issue)
     return {"branch": branch, "sha": sha}
 

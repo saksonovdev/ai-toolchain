@@ -119,7 +119,7 @@ def finish(api, journal, row, conclusion):
     journal.save(dict(row, status=conclusion))
 
 
-def recover(api, journal, row, pr):
+def recover(api, journal, row, pr, *, workspace=False):
     """Не возобновляем публикацию: сверяем итог или закрываем незавершённый запуск."""
     root = f"/repos/{api.repo}"
     if "run_id" not in row:
@@ -143,14 +143,22 @@ def recover(api, journal, row, pr):
     if "review_id" in row:
         review = reread(api, row, allow_dismissed=True)
     if "conclusion" not in row:
-        finish(api, journal, row, "failure")
+        conclusion = "failure"
+        if (workspace and row["event"] == "APPROVE" and "review_id" in row
+                and review["state"] == "APPROVED" and pr["head"]["sha"] == row["head"]
+                and pr["base"]["sha"] == row["base"]):
+            from gh_pr import approvals
+            require(approvals(api, {"pr": row["pr"], "sha": row["head"]})[1] == review, UNCERTAIN)
+            conclusion = "success"
+        finish(api, journal, row, conclusion)
     else:
         status = row["conclusion"]
         if status == "success" and (review["state"] == "DISMISSED" or pr["head"]["sha"] != row["head"]
                                     or pr["base"]["sha"] != row["base"]):
             status = "stale"
         journal.save(dict(row, status=status))
-    raise Failure("Предыдущая попытка сверена. Проверьте её результат. Новое ревью не отправлено.")
+    if not workspace:
+        raise Failure("Предыдущая попытка сверена. Проверьте её результат. Новое ревью не отправлено.")
 
 
 def payload_for(data):
@@ -183,6 +191,8 @@ def publish(api, data, journal):
                attempt=secrets.token_hex(16), status="pending")
     payload["body"] += "\n\n" + marker(row)
     journal.save(row)
+    if getattr(api, "before_write", None):
+        api.review_attempt = row["attempt"]
     try:
         run = api.send("POST", f"/repos/{api.repo}/check-runs", {
             "name": "code-review", "head_sha": row["head"], "status": "in_progress",

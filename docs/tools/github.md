@@ -406,6 +406,14 @@ printf '%s\n' '{}' | task gh:issue:list
 `agent:attempt:status` показывает номер issue и `attempt` даже во время запуска.
 Заголовок сессии — `queue #<номер> <attempt>`.
 
+В дереве задачи workspace для `assign`, `commit`, `push`, `pr`, `request-review`,
+`review`, `issue-resolve-thread` и `merge` дополните JSON полями `issue`,
+`source: "queue"`, `cleared: true`, свежим `snapshot` и `generation` из
+последнего поручения. С открытым PR добавьте `pr` и `base_sha`. Для push
+`expected` указывает прежнюю вершину PR, `sha` — новую. Передайте поколение
+и независимому ревьюеру. Не копируйте его из журнала при отказе CLI.
+См. [порядок сверки](../agents/reconciliation.md).
+
 Код выхода OpenCode не подтверждает слияние. Для ответа `completed`
 диспетчер дополнительно проверяет закрытие issue, PR от `develop` из
 `ai/<номер>` и совпадение результата с чистой локальной и защищённой
@@ -482,8 +490,10 @@ CLI читает задачу, проверяет допуск и закрыва
 
 - `gh:issue:assign` — после допуска агент передаёт общие поля и добавляет
   `develop` в Assignees задачи. Другие исполнители остаются на месте.
-- `gh:commit:create` — для локального коммита без API-токена передайте только
+- `gh:commit:create` — для локального коммита без API-токена передайте
   `tree` (ID проверенного дерева индекса), `message` и `cleared: true`.
+  В workspace добавьте [поля выдачи](#диспетчер-очереди). Снимок issue
+  проверяет отдельный процесс до вызова Git.
 - `gh:branch:push` — к общим полям добавьте `branch`, `sha` и `expected` —
   ожидаемый удалённый SHA или `null` для новой ветки.
 - `gh:pr:publish` — добавьте `branch`, `sha`, заголовок `title`, изменение

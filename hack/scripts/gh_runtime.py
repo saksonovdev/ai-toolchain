@@ -977,7 +977,13 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
             raise Failure("Привязка изменилась. Повторите проверку.")
     api = API(record, client, token, approvers=cfg.get("approvers", []))
     try:
-        output = json.dumps(run(api, command, data), allow_nan=False, ensure_ascii=False)
+        if command in ("assign", "commit", "push", "pr", "request-review", "review",
+                       "issue-resolve-thread", "merge"):
+            from reconciliation import guarded_write
+            result = guarded_write(api, command, data, run)
+        else:
+            result = run(api, command, data)
+        output = json.dumps(result, allow_nan=False, ensure_ascii=False)
     except Failure as exc:
         if token and token in str(exc):
             raise Failure("Не удалось выполнить команду GitHub. Проверьте привязку.") from None
