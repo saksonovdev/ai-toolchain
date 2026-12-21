@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "hack/scripts"))
 import agent_workflows as flow
 import gh_runtime as gh
 import recovery
+import reconciliation
 from gh_issues import require
 from local_config import Failure, Store, git
 
@@ -192,7 +193,11 @@ def timer(state, create=False):
 
 
 def pending():
-    return flow.read_state(Store("github-dispatch"), REPO_ID)[0]
+    attempt, manifest = flow.read_state(Store("github-dispatch"), REPO_ID)
+    if manifest is None:
+        require(not any(TREES.glob("ai-*/.local/config/github-operations")),
+                "Журнал выдачи утрачен. Сверьте деревья задач и GitHub.")
+    return attempt
 
 
 def verify(client):
@@ -263,10 +268,12 @@ def confirm_stop():
 
 def tick(client, state, sha, save=lambda: None):
     root = "/repos/" + REPO
+    attempt = pending()
+    if attempt and state["enabled"] and not attempt.get("retry") and "issue_id" in attempt:
+        return reconciliation.reconcile(client, attempt, binding()[0], sha, oc)
     issues = flow.gh_issues.run(client, "queue", {})
     released = any(r["tag_name"] == "v0.1.0" and not r["draft"] and not r["prerelease"]
                    and r["published_at"] for r in client.pages(root + "/releases"))
-    attempt = pending()
     retry = attempt and attempt.get("retry") and state["enabled"]
     if retry and state.get("retry_sent") != attempt["attempt"]:
         retry_issue(client, attempt, attempt["attempt"])
@@ -311,7 +318,7 @@ def tick(client, state, sha, save=lambda: None):
     return "empty"
 
 
-def launch(state, cfg, reuse=False):
+def launch(state, cfg, reuse=False, issue=None):
     target = TREES / f"ai-{state['issue']}"
     require(local_main() == state["base_sha"])
     if reuse:
@@ -328,7 +335,12 @@ def launch(state, cfg, reuse=False):
             with store.locked() as lock:
                 flow.save(store, lock, None, cfg)
         require(binding()[0] == cfg)
+        if issue is not None:
+            reconciliation.initialize(state, issue, reuse)
         flow.worker(state, f"""Режим workspace: текущее дерево уже создано для задачи.
+Для всех записей CLI, включая commit и review, передавай issue, source=queue, snapshot,
+cleared=true, generation={state.get('attempt')}, при наличии PR также pr и base_sha.
+Передай эти параметры независимому ревьюеру. Не повторяй подтверждённую запись.
 Доверенная main: {ROOT}. Не редактируй её. Все операции gh:* выполняй из
 дерева задачи через /bin/sh "{ROOT}/hack/scripts/gh-cli.sh" с нужной командой.
 Для сверки основной копии вместо agent:checkout:verify используй task workspace:checkout:verify
@@ -480,9 +492,12 @@ def online(command, cfg, record, sha):
             latest = configure("status", client, sha)
             require(latest["enabled"] and latest["status"] == "active"
                     and "sending" not in latest and binding() == (cfg, record))
-            launch(attempt, cfg, reuse=bool(expected))
+            view = flow.gh_issues.run(client, "issue", {"issue": attempt["issue"]})
+            require(view["snapshot"] == attempt["snapshot"] and view["issue"]["id"] == attempt["issue_id"])
+            launch(attempt, cfg, reuse=bool(expected), issue=view["issue"])
 
         return flow.handle(client, "implement-issue", {}, launch=start, refresh=lambda: api(cfg, record),
+                           confirm_result=reconciliation.confirm_merge,
                            retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
     return state
 

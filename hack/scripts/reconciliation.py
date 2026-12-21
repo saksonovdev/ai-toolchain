@@ -1,0 +1,474 @@
+"""Сверка одной выдачи workspace. Все команды выполняет доверенная копия."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+
+import agent_workflows as flow
+import gh_history
+import gh_issues
+import gh_pr
+import gh_review
+import gh_runtime
+from gh_git import _git, _identity
+from gh_issues import number, require
+from local_config import Failure, Store
+
+
+ROOT = Path(__file__).resolve().parents[2]
+TREES = ROOT.parent / "ai-toolchain.worktrees"
+UNKNOWN = "Нет однозначного подтверждения операции. Сверьте журнал и GitHub до записи."
+STALE = "Сверьте выдачу, поколение исполнителя и рабочее дерево."
+
+
+@contextmanager
+def directory(path):
+    previous = Path.cwd()
+    try:
+        os.chdir(path)
+        yield
+    finally:
+        os.chdir(previous)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def goal(issue):
+    return digest([issue["id"], issue["number"], issue["title"], issue["body"]])
+
+
+def initialize(attempt, issue, reuse):
+    store = Store("github-operations")
+    with store.locked() as lock:
+        old, previous = store.snapshot()
+        require(old is None or reuse and old["issue_id"] == issue["id"]
+                and not old["done"] and not old["intent"], UNKNOWN)
+        flow.save(store, lock, previous, {**attempt, "goal": goal(issue), "intent": None,
+                                         "done": [], "generation": attempt["attempt"]})
+
+
+class Operations:
+    def __init__(self, store, lock, attempt):
+        self.store, self.lock = store, lock
+        self.state, self.previous = store.snapshot()
+        state = self.state
+        require(state and "issue_id" in attempt and "retry" not in attempt
+                and all(state[k] == v for k, v in attempt.items())
+                and flow.hex_id(state["goal"], 64) and flow.hex_id(state["generation"], 32)
+                and isinstance(state["done"], list), STALE)
+        for row in state["done"] + ([state["intent"]] if state["intent"] is not None else []):
+            require(row["key"] == digest([attempt["attempt"], row["expected"]]), UNKNOWN)
+
+    def save(self, **fields):
+        state = dict(self.state, **fields)
+        flow.save(self.store, self.lock, self.previous, state)
+        self.state, self.previous = self.store.snapshot()
+        require(self.state == state, UNKNOWN)
+
+    def begin(self, expected):
+        key = digest([self.state["attempt"], expected])
+        require(self.state["intent"] is None and not any(r["key"] == key for r in self.state["done"]),
+                "Операция уже зарегистрирована. Сверьте её результат.")
+        self.save(intent={"key": key, "expected": expected})
+
+    def confirm(self, **proof):
+        require(self.state["intent"] is not None, UNKNOWN)
+        self.save(done=[*self.state["done"], dict(self.state["intent"], proof=proof)], intent=None)
+
+    def last(self, command):
+        return next((r["expected"] for r in reversed(self.state["done"])
+                     if r["expected"]["command"] == command), None)
+
+    def pull_number(self):
+        return next((r["proof"]["pr"] for r in reversed(self.state["done"])
+                     if r["expected"]["command"] == "pr"), None)
+
+
+@contextmanager
+def locked(attempt, cfg):
+    target = TREES / f"ai-{attempt['issue']}"
+    require(not TREES.is_symlink() and not target.is_symlink() and (target / ".git").is_file()
+            and not (target / ".git").is_symlink(), STALE)
+    with directory(target):
+        require(Path.cwd() == target and gh_runtime.current() == cfg and not cfg.get("approvers")
+                and _git("rev-parse", "--show-toplevel") == str(target)
+                and _git("rev-parse", "--path-format=absolute", "--git-common-dir") == str(ROOT / ".git")
+                and _git("symbolic-ref", "HEAD") == f"refs/heads/ai/{attempt['issue']}", STALE)
+        store = Store("github-operations")
+        with store.locked() as lock:
+            with directory(ROOT):
+                require(gh_runtime.current() == cfg and
+                        flow.read_state(Store("github-dispatch"), attempt["repo_id"])[0] == attempt, STALE)
+            yield Operations(store, lock, attempt)
+
+
+def admitted(view, state):
+    status = view["admission"]
+    issue = view["issue"]
+    require(view["repo_id"] == state["repo_id"] and issue["id"] == state["issue_id"]
+            and issue["number"] == state["issue"] and issue["state"] == "open"
+            and goal(issue) == state["goal"] and status["paused"] is False
+            and status["fresh"] and (not status["pause_at"] or status["fresh_resume"]),
+            "Изменились задача, допуск или пауза. Сверьте историю issue.")
+    require(len(view["pulls"]) <= 1 and view["linked"] == [p["pr"]["number"] for p in view["pulls"]],
+            "Сверьте связь issue с единственным PR.")
+
+
+def expected(api, command, data):
+    result = {"command": command, "parent": _git("rev-parse", "HEAD")}
+    fields = {"commit": ("tree",), "assign": (), "push": ("sha", "expected"),
+              "pr": ("sha",), "review": ("sha", "pr", "base_sha", "event"),
+              "request-review": ("sha", "pr", "base_sha"), "merge": ("sha", "pr", "base_sha"),
+              "issue-resolve-thread": ("sha", "pr", "base_sha", "comment_id")}
+    for field in fields[command]:
+        result[field] = data[field]
+    if command == "pr":
+        result["metadata"] = digest(gh_pr.metadata(api, data))
+        if "pr" in data:
+            result.update(pr=data["pr"], base_sha=data["base_sha"])
+    return result
+
+
+def read_view(issue):
+    # У commit нет токена, у ревьюера нет Issues: read. Отдельный процесс
+    # выполняет только штатное чтение issue и не передаёт учётные данные.
+    result = subprocess.run(["/bin/sh", str(ROOT / "hack/scripts/gh-cli.sh"), "issue"],
+                            input=json.dumps({"issue": issue}).encode(), stdout=subprocess.PIPE)
+    require(result.returncode == 0, "Не удалось обновить снимок issue.")
+    return json.loads(result.stdout)
+
+
+def guarded_write(api, command, data, run):
+    if Path.cwd().parent != TREES:
+        require("generation" not in data and Store("github-operations").snapshot()[0] is None, STALE)
+        return run(api, command, data)
+    with directory(ROOT):
+        attempt = flow.read_state(Store("github-dispatch"), api.repo_id)[0]
+        cfg = gh_runtime.current()
+    require(attempt and Path.cwd() == TREES / f"ai-{attempt['issue']}", STALE)
+    with locked(attempt, cfg) as ops:
+        data = dict(data)
+        require(data.pop("generation", None) == ops.state["generation"] and data["source"] == "queue"
+                and data["issue"] == attempt["issue"] and data["cleared"] is True, STALE)
+        view = read_view(data["issue"])
+        admitted(view, ops.state)
+        require(view["snapshot"] == data["snapshot"], "Перечитайте обсуждения и права участников.")
+        branch = f"ai/{data['issue']}"
+        require(data.get("branch", branch) == branch, STALE)
+        if ops.pull_number():
+            require(view["linked"] == [ops.pull_number()], UNKNOWN)
+        elif view["pulls"]:
+            raise Failure("Нет подтверждения создания PR в журнале операций.")
+        if command == "assign":
+            require(not ops.last("assign"), "Назначение уже проверено.")
+        if view["pulls"]:
+            pull = view["pulls"][0]
+            require(data.get("pr") == pull["pr"]["number"] and
+                    data.get("base_sha") == pull["base_sha"], STALE)
+            if command not in ("push", "commit"):
+                require(pull["sha"] == data["sha"], STALE)
+        else:
+            require("pr" not in data and command in ("assign", "commit", "push", "pr"), STALE)
+        intent = expected(api, command, data)
+        if command == "review":
+            with gh_review.locked(api) as journal:
+                previous = journal.latest(data["pr"])
+                if previous is None:
+                    require(not ops.last("review") and not any(
+                        gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
+                elif previous["status"] == "pending":
+                    require(ops.state["intent"] is not None, UNKNOWN)
+                elif previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
+                    require(previous["status"] != "success", "Для этих вершин уже подтверждено одобрение.")
+                    intent["after"] = previous["attempt"]
+        if command == "commit":
+            data = {k: data[k] for k in ("tree", "message", "cleared")}
+        if command in ("review", "merge", "request-review", "pr", "issue-resolve-thread"):
+            require(intent["parent"] == data["sha"], STALE)
+        def before_write():
+            fresh = read_view(attempt["issue"])
+            admitted(fresh, ops.state)
+            with directory(ROOT):
+                require(gh_runtime.current() == cfg and
+                        flow.read_state(Store("github-dispatch"), api.repo_id)[0] == attempt, STALE)
+            require(_git("rev-parse", "HEAD") == intent["parent"] and
+                    _git("symbolic-ref", "HEAD") == f"refs/heads/{branch}" and gh_runtime.current() == cfg, STALE)
+            if ops.state["intent"] is None:
+                require(fresh["snapshot"] == view["snapshot"], STALE)
+                if command == "review":
+                    intent["review_attempt"] = api.review_attempt
+                ops.begin(intent)
+            else:
+                require(ops.state["intent"]["expected"] == intent and
+                        human_input(api, fresh) == human_input(api, view), STALE)
+
+        if ops.state["intent"] is not None:
+            if command == "review":
+                for key in ("after", "review_attempt"):
+                    if key in ops.state["intent"]["expected"]:
+                        intent[key] = ops.state["intent"]["expected"][key]
+            require(command == "review" and ops.state["intent"]["expected"] == intent, UNKNOWN)
+            with gh_review.locked(api) as journal:
+                row = journal.latest(data["pr"])
+                require(row and row["status"] == "pending" and row["head"] == data["sha"]
+                        and row["base"] == data["base_sha"] and row["event"] == data["event"]
+                        and row["attempt"] == intent["review_attempt"]
+                        and data.get("independent") is True, UNKNOWN)
+                api.before_write = before_write
+                gh_review.recover(api, journal, row, gh_pr.pull(api, data), workspace=True)
+                recovered = journal.latest(row["pr"])
+                require(recovered["status"] in ("success", "failure"), UNKNOWN)
+                ops.confirm()
+                return {"pr": row["pr"], "status": recovered["status"], "recovered": True}
+        api.before_write = before_write
+        result = run(api, command, data)
+        if ops.state["intent"] is None:
+            ops.begin(intent)
+        ops.confirm(**{k: result[k] for k in ("pr", "sha", "merge_commit_sha", "review", "status") if k in result})
+        return result
+
+
+def human_input(api, view):
+    bots = {item["id"] for item in api.bots.values()}
+    return [view["admission"], {k: v for k, v in view["actors"].items() if int(k) not in bots},
+            [(p["sha"], p["base_sha"], p["pr"]["id"], p["pr"]["title"], p["pr"]["body"])
+             for p in view["pulls"]],
+            [item for section in [view, *view["pulls"]] for key in ("comments", "reviews", "inline", "history")
+             for item in section.get(key, [])
+             if (item.get("user") or item.get("actor") or {}).get("id") not in bots]]
+
+
+def runs(api, head):
+    path = f"/repos/{api.repo}/commits/{head}/check-runs?filter=latest&per_page=100"
+    result = gh_runtime.GitHub().call("Проверки PR", "GET", path, None)
+    items = gh_pr.complete(result["check_runs"], result["total_count"])
+    require(all(r["head_sha"] == head for r in items), UNKNOWN)
+    return items
+
+
+def review_evidence(api, journal, data, checks):
+    matches = [r for r in checks if r["name"].casefold() == "code-review"]
+    require(len(matches) == 1, "Нужна единственная актуальная проверка code-review.")
+    _, latest = gh_pr.approvals(api, data)
+    gh_review.verify(api, data, data["base_sha"], journal, matches[0], latest)
+
+
+def confirm_merge(api, state, issue_id):
+    import release
+
+    target = flow.completed(api, state, issue_id)
+    tip = flow.clean_main(api)
+    with locked(state, gh_runtime.current()) as ops, gh_review.locked(api) as journal:
+        row = ops.state["intent"]
+        effect = row["expected"] if row else ops.last("merge")
+        require(effect and effect["command"] == "merge" and effect["pr"] == target == ops.pull_number()
+                and effect["sha"] == effect["parent"] == _git("rev-parse", "HEAD")
+                and not _git("status", "--porcelain", "-uall", "--ignore-submodules=none"), UNKNOWN)
+        if not row:
+            require(ops.state["done"][-1]["proof"]["merge_commit_sha"] == tip, UNKNOWN)
+        head = effect["sha"]
+        root = f"/repos/{api.repo}"
+        pr = api.get(f"{root}/pulls/{target}")
+        require(pr["head"]["sha"] == head and pr["base"]["sha"] == effect["base_sha"]
+                and gh_pr.graphql_pull(api, effect, gh_pr.MERGED)["mergeCommit"]["oid"] == tip, UNKNOWN)
+        gh_history.verify(api, f"ai/{state['issue']}", [head], published=head, issue=state["issue"])
+        review_evidence(api, journal, effect, runs(api, head))
+        require(_git("rev-parse", head + "^{tree}") == _git("rev-parse", tip + "^{tree}")
+                == api.get(f"{root}/git/commits/{tip}")["tree"]["sha"],
+                "Дерево main отличается от одобренного.")
+        branch = api.get(root + "/branches/main")
+        require(branch["protected"] is True and branch["commit"]["sha"] == tip
+                and release.ci(root, tip, branch), "Дождитесь успешного CI на результате слияния.")
+        with directory(ROOT):
+            require(flow.clean_main(api) == tip and flow.completed(api, state, issue_id) == target, STALE)
+        if row:
+            ops.confirm(pr=target, merge_commit_sha=tip)
+    return target
+
+
+def remote_head(api, branch):
+    refs = api.pages(f"/repos/{api.repo}/git/matching-refs/heads/{branch}")
+    found = [r["object"] for r in refs if r["ref"] == "refs/heads/" + branch]
+    require(not found or len(found) == 1 and found[0]["type"] == "commit", UNKNOWN)
+    return gh_pr.sha(found[0]["sha"]) if found else None
+
+
+def recover_effect(api, ops, view, head, remote, pr, journal):
+    """Подтверждаем только наблюдаемый эффект. Отсутствие ответа запрещает повтор."""
+    row = ops.state["intent"]["expected"]
+    command = row["command"]
+    branch = f"ai/{ops.state['issue']}"
+    if command == "commit":
+        name, email = _identity(api)
+        ident = f"{name} <{email}>"
+        require(_git("show", "-s", "--no-show-signature", "--format=%P%n%T%n%an <%ae>%n%cn <%ce>", head)
+                == f"{row['parent']}\n{row['tree']}\n{ident}\n{ident}", UNKNOWN)
+        gh_history.record(api, branch, head)
+    elif command == "assign":
+        issue = view["issue"]
+        require(any(gh_pr.bot(api, user, "develop") for user in issue["assignees"])
+                or labeled(api, view, "develop"), UNKNOWN)
+    elif command == "push":
+        require(head == remote == row["sha"] == row["parent"], UNKNOWN)
+        gh_history.verify(api, branch, [head])
+        gh_history.record(api, branch, head, issue=ops.state["issue"])
+    else:
+        require(pr and head == remote == row["sha"] == row["parent"]
+                and row.get("pr", pr["number"]) == pr["number"]
+                and row.get("base_sha", pr["base"]["sha"]) == pr["base"]["sha"], UNKNOWN)
+        if command == "pr":
+            require(row["metadata"] == digest({"title": pr["title"], "body": pr["body"].replace("\r\n", "\n")}),
+                    UNKNOWN)
+        elif command == "request-review":
+            require(gh_pr.requested(api, pr["node_id"], row)
+                    or labeled(api, view["pulls"][0], "code-review"), UNKNOWN)
+        elif command == "issue-resolve-thread":
+            comment = api.get(f"/repos/{api.repo}/pulls/comments/{number(row['comment_id'])}")
+            require(gh_pr.find_thread(api, row, pr["node_id"], comment["node_id"])["isResolved"] is True, UNKNOWN)
+        elif command == "review":
+            latest = journal.latest(row["pr"])
+            require(latest and latest["attempt"] == row["review_attempt"]
+                    and latest["event"] == row["event"] and latest["head"] == head
+                    and latest["base"] == row["base_sha"], UNKNOWN)
+            if latest["status"] == "pending":
+                return "recover-review"
+            require(latest["status"] in ("success", "failure"), UNKNOWN)
+            gh_review.reread(api, latest)
+            if latest["status"] == "success":
+                review_evidence(api, journal, row, runs(api, head))
+        else:
+            raise Failure(UNKNOWN)
+    ops.confirm(**({"pr": pr["number"]} if pr else {}))
+    return "confirmed"
+
+
+def labeled(api, section, role):
+    label = "agent:" + role
+    events = [e for e in section["history"] if e["event"] in ("labeled", "unlabeled")
+              and e["label"]["name"] == label]
+    return bool(events and events[-1]["event"] == "labeled"
+                and gh_pr.bot(api, events[-1]["actor"], "develop"))
+
+
+def choose(api, ops, view, base, journal):
+    admitted(view, ops.state)
+    branch = f"ai/{ops.state['issue']}"
+    head = gh_pr.sha(_git("rev-parse", "HEAD"))
+    remote = remote_head(api, branch)
+    pr = None
+    active = api.pages(f"/repos/{api.repo}/pulls?state=open")
+    require([p["number"] for p in active if p["head"]["ref"] == branch] == view["linked"], UNKNOWN)
+    if view["pulls"]:
+        item = view["pulls"][0]
+        data = {"pr": item["pr"]["number"], "sha": remote, "base_sha": base, "issue": ops.state["issue"]}
+        pr = gh_pr.pull(api, data)
+        require(item["sha"] == remote and item["base_sha"] == base == pr["base"]["sha"]
+                and pr["head"]["ref"] == branch and pr["id"] == item["pr"]["id"]
+                and gh_pr.text(pr["body"]).splitlines()[0] == f"Closes #{data['issue']}", UNKNOWN)
+    if ops.state["intent"] is not None:
+        return recover_effect(api, ops, view, head, remote, pr, journal)
+    require((pr and pr["number"]) == ops.pull_number(), UNKNOWN)
+    if remote:
+        gh_history.verify(api, branch, [remote], published=remote, issue=ops.state["issue"])
+    else:
+        require(not ops.last("push") and not ops.last("pr"), UNKNOWN)
+    if ops.last("assign") is None:
+        require(not remote and head == ops.state["base_sha"], UNKNOWN)
+        return "assign"
+    if _git("status", "--porcelain", "-uall", "--ignore-submodules=none"):
+        return "inspect-worktree"
+    if head == ops.state["base_sha"] and not remote:
+        return "implement"
+    gh_history.verify(api, branch, [head])
+    if head != remote:
+        return "push"
+    if not pr:
+        require(not ops.last("pr"), "Опубликованный PR не найден. Проверьте закрытые PR.")
+        return "pr"
+    published = ops.last("pr")
+    require(published, UNKNOWN)
+    if published["sha"] != head:
+        return "update-pr"
+    row = journal.latest(data["pr"])
+    require(row or not ops.last("review") and not any(
+        gh_pr.bot(api, r["user"], "code-review") for r in item["reviews"]), UNKNOWN)
+    if row:
+        require(row["status"] != "pending", gh_review.UNCERTAIN)
+    request = ops.last("request-review")
+    if not request or (request["sha"], request["base_sha"]) != (head, base):
+        return "request-review"
+    if not row or (row["head"], row["base"]) != (head, base):
+        return "independent-review"
+    if row["status"] != "success":
+        return "fix-review"
+    checks = runs(api, head)
+    review_evidence(api, journal, data, checks)
+    graph = gh_pr.graphql_pull(api, data, gh_pr.QUERY)
+    threads = graph["reviewThreads"]
+    require(graph["headRefOid"] == head and graph["baseRefOid"] == base
+            and threads["pageInfo"]["hasNextPage"] is False, STALE)
+    if any(t["isResolved"] is not True for t in gh_pr.complete(threads["nodes"], threads["totalCount"])):
+        return "check-threads"
+    lint = [r for r in checks if r["name"] == "lint"]
+    if not lint or any(r["status"] != "completed" for r in checks):
+        return "waiting-ci"
+    require(len(lint) == 1 and lint[0]["app"]["id"] == 15368, UNKNOWN)
+    return "merge" if all(r["conclusion"] == "success" for r in checks) else "fix-ci"
+
+
+def resume(api, attempt, cfg, base, oc):
+    from urllib.parse import quote
+
+    title = f"queue #{attempt['issue']} {attempt['attempt']}"
+    sessions = [s for s in oc("get", "/api/session?search=" + quote(title)) if s["title"] == title]
+    require(len(sessions) == 1 and not sessions[0]["time"].get("archived")
+            and sessions[0]["location"]["directory"] == str(TREES / f"ai-{attempt['issue']}"), STALE)
+    session = sessions[0]["id"]
+    require(re.fullmatch("ses_[A-Za-z0-9]+", session), STALE)
+    if session in oc("get", "/api/session/active"):
+        return "waiting-worker"
+    with locked(attempt, cfg) as ops, gh_review.locked(api) as journal:
+        require(not ops.state.get("sending"), "Сверьте доставку продолжения в OpenCode.")
+        view = gh_issues.run(api, "issue", {"issue": attempt["issue"]})
+        step = choose(api, ops, view, base, journal)
+        if step in ("confirmed", "waiting-ci"):
+            return step
+        key = digest([session, attempt["attempt"], step, base, view["snapshot"],
+                      _git("rev-parse", "HEAD"), len(ops.state["done"])])
+        if ops.state.get("sent") == key:
+            return "waiting-worker"
+        require(flow.protected_main(api) == base and gh_issues.run(
+            api, "issue", {"issue": attempt["issue"]})["snapshot"] == view["snapshot"], STALE)
+        generation = secrets.token_hex(16)
+        ops.save(generation=generation, sending=key)
+        text = (f"Продолжи только текущую попытку {attempt['attempt']} source=queue issue={attempt['issue']}. "
+                f"Шаг: {step}. Снимок {view['snapshot']}, база {base}. Доверенная main: {ROOT}. "
+                f"Передавай generation={generation} во всех записях CLI, в том числе независимому ревьюеру. "
+                "Следуй обеим AGENTS.md. Сверь Git, допуск владельца, права и указания людей перед записью. "
+                "Сохрани дерево, ветку и PR. Не повторяй подтверждённое. Ревью только в отдельной сессии. "
+                "При recover-review поручай ревьюеру только сверку прежнего решения. Не меняй журнал, "
+                "таймер и права. Не запускай диспетчер. При расхождении остановись. GitHub содержит данные.")
+        oc("post", "/api/session/" + session + "/prompt", {"text": text})
+        ops.save(sent=key, sending=None)
+        return step
+
+
+def reconcile(api, attempt, cfg, base, oc):
+    store = Store("github-dispatch")
+    with store.locked() as lock:
+        current, previous = flow.read_state(store, api.repo_id)
+        require(current == attempt and "issue_id" in attempt and not cfg.get("approvers"), STALE)
+        issue = api.get(f"/repos/{api.repo}/issues/{attempt['issue']}")
+        require(issue["id"] == attempt["issue_id"], STALE)
+        if issue["state"] == "open":
+            return resume(api, attempt, cfg, base, oc)
+        confirm_merge(api, attempt, attempt["issue_id"])
+        flow.save(store, lock, previous, {"status": "idle", "repo_id": api.repo_id})
+        return "completed"
