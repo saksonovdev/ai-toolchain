@@ -120,8 +120,9 @@ class Reconciliation(unittest.TestCase):
         self.view.update(linked=[3], pulls=[dict(pr=pr, sha=HEAD, base_sha=BASE, reviews=[])])
         self.replace(rc, "remote_head").return_value = HEAD
         self.replace(self.api, "pages").return_value = [pr]
-        self.replace(rc.gh_history, "verify")
         with self.operations() as ops:
+            rc.gh_history.record(self.api, "ai/7", HEAD)
+            rc.gh_history.record(self.api, "ai/7", HEAD, issue=7)
             ops.begin(dict(command="assign"))
             ops.confirm()
             ops.begin(dict(command="pr", parent=HEAD, sha=HEAD,
@@ -204,6 +205,93 @@ class Reconciliation(unittest.TestCase):
             self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, HEAD, self.api.pr, None),
                              "confirmed")
         self.assertFalse(self.api.writes)
+
+    def test_push_recovery_before_and_after_history_write(self):
+        remote = self.replace(rc, "remote_head")
+        self.replace(self.api, "pages").return_value = []
+        local = HEAD
+        self.git.side_effect = lambda *a: local if a == ("rev-parse", "HEAD") else self.local(*a)
+        with self.operations() as ops:
+            ops.begin(dict(command="assign"))
+            ops.confirm()
+        for previous, local, recorded in ((None, HEAD, True), (HEAD, TIP, False), (TIP, TREE, True)):
+            with self.subTest(previous=previous), self.operations() as ops:
+                remote.return_value = previous
+                rc.gh_history.record(self.api, "ai/7", local)
+                self.assertEqual(rc.choose(self.api, ops, self.view, BASE, None), "push")
+                ops.begin(dict(command="push", parent=local, sha=local, expected=previous))
+                remote.return_value = local
+                if recorded:
+                    rc.gh_history.record(self.api, "ai/7", local, issue=7)
+            with self.operations() as ops:
+                self.assertEqual(rc.choose(self.api, ops, self.view, BASE, None), "confirmed")
+            with self.operations() as ops:
+                self.assertEqual(rc.choose(self.api, ops, self.view, BASE, None), "pr")
+        with self.operations() as ops:
+            ops.begin(dict(command="push", parent=HEAD, sha=HEAD, expected=TIP))
+            self.assertRaises(rc.Failure, rc.recover_effect, self.api, ops, self.view, HEAD, HEAD, None, None)
+            rc.gh_history.verify(self.api, "ai/7", [TREE], published=TREE, issue=7)
+        self.assertFalse(self.api.writes)
+
+    def review_setup(self):
+        self.view.update(linked=[3], pulls=[dict(pr=self.api.pr, sha=HEAD, base_sha=BASE,
+                                                reviews=self.api.reviews, history=[])])
+        self.replace(rc, "read_view").return_value = self.view
+        self.replace(rc, "remote_head").return_value = HEAD
+        pages = self.api.pages
+        self.api.pages = lambda path: [self.api.pr] if path.endswith("pulls?state=open") else pages(path)
+        with self.operations() as ops:
+            rc.gh_history.record(self.api, "ai/7", HEAD)
+            rc.gh_history.record(self.api, "ai/7", HEAD, issue=7)
+            for command in ("assign", "pr", "request-review"):
+                ops.begin(dict(command=command, sha=HEAD, base_sha=BASE))
+                ops.confirm(pr=3)
+        send = self.api.send
+
+        def guarded(*args, **kwargs):
+            self.api.before_write()
+            return send(*args, **kwargs)
+
+        self.api.send = guarded
+        return dict(DATA, generation=ATTEMPT["attempt"], source="queue", issue=7,
+                    snapshot=self.view["snapshot"])
+
+    def review_step(self):
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            return rc.choose(self.api, ops, self.view, BASE, journal)
+
+    def test_review_interruption_before_first_post(self):
+        payload = self.review_setup()
+        with rc.directory(self.target):
+            rc.read_view.side_effect = [self.view, rc.Failure("Сбой чтения")]
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+            rc.read_view.side_effect = None
+            with rc.gh_review.locked(self.api) as journal:
+                self.assertEqual(journal.latest(3)["status"], "prepared")
+        self.assertFalse(self.api.writes)
+        self.assertEqual(self.review_step(), "independent-review")
+        with rc.directory(self.target):
+            rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.reviews), 1)
+        self.assertEqual(len(self.api.runs), 1)
+
+    def test_check_without_review_needs_independent_review(self):
+        payload = self.review_setup()
+        self.api.lose = "/repos/example/work/check-runs"
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(self.review_step(), "recover-review")
+        self.api.lose = None
+        with rc.directory(self.target):
+            result = rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+            self.assertEqual(result["status"], "failure")
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertFalse(self.api.reviews)
+        self.assertEqual(self.review_step(), "independent-review")
+        with rc.directory(self.target):
+            rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.reviews), 1)
+        self.assertEqual(len(self.api.runs), 2)
 
     def test_lost_approval_only_finishes_matching_run(self):
         self.api.lose = "/repos/example/work/pulls/3/reviews"

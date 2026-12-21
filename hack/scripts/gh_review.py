@@ -27,7 +27,7 @@ class Journal:
                                  "run_id", "review_id", "conclusion"}
                     and key == str(number(row["pr"])) and row["event"] in STATES
                     and re.fullmatch("[0-9a-f]{32}", text(row["attempt"]))
-                    and row["status"] in ("pending", "rejected", "failure", "success", "stale"))
+                    and row["status"] in ("prepared", "pending", "rejected", "failure", "success", "stale"))
             sha(row["head"])
             sha(row["base"])
             for field in ("run_id", "review_id"):
@@ -36,7 +36,7 @@ class Journal:
             require("review_id" not in row or "run_id" in row)
             if row["status"] in ("success", "failure"):
                 require(row["conclusion"] == row["status"])
-            if row["status"] == "rejected":
+            if row["status"] in ("prepared", "rejected"):
                 require("run_id" not in row)
             if row["status"] == "stale":
                 require(row["conclusion"] == "success")
@@ -190,9 +190,20 @@ def publish(api, data, journal):
     row = dict(pr=data["pr"], head=data["sha"], base=base, event=data["event"],
                attempt=secrets.token_hex(16), status="pending")
     payload["body"] += "\n\n" + marker(row)
-    journal.save(row)
-    if getattr(api, "before_write", None):
+    guard = getattr(api, "before_write", None)
+    if guard:
+        # Пока не сохранены оба намерения, сетевой вызов невозможен.
+        journal.save(dict(row, status="prepared"))
         api.review_attempt = row["attempt"]
+
+        def start():
+            guard()
+            journal.save(row)
+            api.before_write = guard
+
+        api.before_write = start
+    else:
+        journal.save(row)
     try:
         run = api.send("POST", f"/repos/{api.repo}/check-runs", {
             "name": "code-review", "head_sha": row["head"], "status": "in_progress",
@@ -200,6 +211,9 @@ def publish(api, data, journal):
     except gh_api.Rejected:
         journal.save(dict(row, status="rejected"))
         raise
+    finally:
+        if guard:
+            api.before_write = guard
     row["run_id"] = number(run["id"])
     check_run(api, row, run)
     journal.save(row)

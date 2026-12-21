@@ -317,8 +317,13 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
                 or labeled(api, view, "develop"), UNKNOWN)
     elif command == "push":
         require(head == remote == row["sha"] == row["parent"], UNKNOWN)
-        gh_history.verify(api, branch, [head])
-        gh_history.record(api, branch, head, issue=ops.state["issue"])
+        issue = ops.state["issue"]
+        history = gh_history.entries(gh_history.journal(api).snapshot()[0])
+        saved = history["pushes"].get(branch)
+        published = head if saved == {"sha": head, "issue": issue} else row["expected"]
+        gh_history.verify(api, branch, [head], published=published, issue=issue)
+        if published != head:
+            gh_history.record(api, branch, head, issue=issue)
     else:
         require(pr and head == remote == row["sha"] == row["parent"]
                 and row.get("pr", pr["number"]) == pr["number"]
@@ -337,10 +342,15 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
             require(latest and latest["attempt"] == row["review_attempt"]
                     and latest["event"] == row["event"] and latest["head"] == head
                     and latest["base"] == row["base_sha"], UNKNOWN)
+            if latest["status"] == "prepared":
+                # Прерывание между сохранением intent и разрешением первого POST.
+                ops.save(intent=None)
+                return "independent-review"
             if latest["status"] == "pending":
                 return "recover-review"
-            require(latest["status"] in ("success", "failure"), UNKNOWN)
-            gh_review.reread(api, latest)
+            require(latest["status"] in ("success", "failure", "rejected"), UNKNOWN)
+            if "review_id" in latest:
+                gh_review.reread(api, latest)
             if latest["status"] == "success":
                 review_evidence(api, journal, row, runs(api, head))
         else:
@@ -386,7 +396,7 @@ def choose(api, ops, view, base, journal):
         return "inspect-worktree"
     if head == ops.state["base_sha"] and not remote:
         return "implement"
-    gh_history.verify(api, branch, [head])
+    gh_history.verify(api, branch, [head], published=remote, issue=ops.state["issue"])
     if head != remote:
         return "push"
     if not pr:
@@ -405,6 +415,9 @@ def choose(api, ops, view, base, journal):
     if not request or (request["sha"], request["base_sha"]) != (head, base):
         return "request-review"
     if not row or (row["head"], row["base"]) != (head, base):
+        return "independent-review"
+    if row["status"] in ("prepared", "rejected") or (
+            row["status"] == "failure" and "review_id" not in row):
         return "independent-review"
     if row["status"] != "success":
         return "fix-review"
