@@ -259,9 +259,9 @@ class Reconciliation(unittest.TestCase):
         return dict(DATA, generation=ATTEMPT["attempt"], source="queue", issue=7,
                     snapshot=self.view["snapshot"])
 
-    def review_step(self):
+    def review_step(self, base=BASE):
         with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
-            return rc.choose(self.api, ops, self.view, BASE, journal)
+            return rc.choose(self.api, ops, self.view, base, journal)
 
     def test_choose_ci_on_push_and_pull_request(self):
         payload = self.review_setup()
@@ -461,6 +461,43 @@ class Reconciliation(unittest.TestCase):
         self.view["pulls"][0]["comments"].clear()
         self.assertRaises(rc.Failure, self.emergency, dict(payload, failure_comment=56))
         self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_lost_response_then_second_advance(self):
+        payload = self.emergency_setup(TIP)
+        self.api.lose = "/repos/example/work/check-runs/100"
+        self.assertRaisesRegex(rc.Failure, "Нет ответа", self.emergency, payload)
+        self.view["pulls"][0]["comments"].clear()
+        self.api.pr["base"]["sha"] = self.view["pulls"][0]["base_sha"] = TREE
+        rc.flow.protected_main.return_value = payload["base_sha"] = TREE
+
+        def unrelated(*args, **kwargs):
+            if args[-2:] == (TIP, TREE):
+                raise rc.Failure("База разрешения не была предком")
+
+        self.ancestry.side_effect = unrelated
+        self.assertRaisesRegex(rc.Failure, "не была предком", self.emergency, payload)
+        self.ancestry.side_effect = None
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(self.review_step(TREE), "fix-review")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_scheduler_after_base_advance(self):
+        payload = self.emergency_setup(TIP)
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        checks = self.replace(rc, "runs")
+        checks.return_value = [dict(self.api.runs[0], conclusion="success")]
+        self.assertRaises(rc.Failure, self.review_step, TIP)
+        checks.return_value = self.api.runs
+        with patch.object(review_recovery, "audit_store") as audit:
+            audit.return_value.snapshot.return_value = (None, None)
+            self.assertRaises(rc.Failure, self.review_step, TIP)
+        self.ancestry.side_effect = rc.Failure("Базы расходятся")
+        self.assertRaisesRegex(rc.Failure, "Базы расходятся", self.review_step, TIP)
+        self.ancestry.side_effect = None
+        self.assertEqual(self.review_step(TIP), "confirmed")
+        self.assertEqual(self.review_step(TIP), "fix-review")
         self.assertEqual(len(self.api.writes), 1)
 
     def test_emergency_interrupted_after_journal(self):
