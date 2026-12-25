@@ -32,6 +32,34 @@ def permission(api, data, row, discussion):
             DENIED)
 
 
+def check_audit(api, saved, row, ops, base, root):
+    require(saved and saved["review"] == dict(row, status="pending")
+            and saved["operations"]["attempt"] == ops.state["attempt"]
+            and saved["operations"]["intent"] == ops.state["intent"]
+            and saved["owner"] == api.owner_id, DENIED)
+    authorized = gh_pr.sha(saved["base"])
+    for older, newer in ((row["base"], authorized), (authorized, base)):
+        if older != newer:
+            _git("merge-base", "--is-ancestor", older, newer, cwd=root)
+
+
+def audit_store(api, row):
+    return Store(f"review-failure-{api.repo_id}-{number(row['run_id'])}")
+
+
+def confirm_interrupted(api, ops, row, base, root, checks):
+    """Scheduler сверяет только уже записанный итог аварийной операции."""
+    require(row["event"] == "REQUEST_CHANGES" and row["status"] == "failure"
+            and row["conclusion"] == "failure" and flow.protected_main(api) == base, DENIED)
+    flow.verify_checkout(base, root)
+    saved, _ = audit_store(api, row).snapshot()
+    check_audit(api, saved, row, ops, base, root)
+    gh_review.reread(api, row)
+    matches = [r for r in checks if r["name"].casefold() == "code-review"]
+    require(len(matches) == 1, DENIED)
+    gh_review.check_run(api, row, matches[0], "failure")
+
+
 def evidence(api, data, row, root):
     pr = gh_pr.pull(api, data)
     base = gh_pr.sha(data["base_sha"])
@@ -56,16 +84,13 @@ def finish_failure(api, data, row, journal, ops, view, root, guard):
             and row.get("conclusion") == "failure" and row["pr"] == data["pr"]
             and row.get("review_id") and row.get("run_id"), DENIED)
     pr, completed = evidence(api, data, row, root)
-    audit = Store(f"review-failure-{api.repo_id}-{row['run_id']}")
+    audit = audit_store(api, row)
     with audit.locked() as lock:
         saved, previous = audit.snapshot()
         if completed and saved is not None:
             # Сверка уже выполненного PATCH не требует продления разрешения.
-            require(saved["review"] == dict(row, status="pending")
-                    and saved["operations"]["attempt"] == ops.state["attempt"]
-                    and saved["operations"]["intent"] == ops.state["intent"]
-                    and saved["base"] == data["base_sha"] and saved["owner"] == api.owner_id
-                    and saved["comment"] == data["failure_comment"], DENIED)
+            check_audit(api, saved, row, ops, data["base_sha"], root)
+            require(saved["comment"] == data["failure_comment"], DENIED)
         else:
             permission(api, data, row, view["pulls"][0])
         if not completed:

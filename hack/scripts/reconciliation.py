@@ -347,7 +347,7 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
     else:
         require(pr and head == remote == row["sha"] == row["parent"]
                 and row.get("pr", pr["number"]) == pr["number"]
-                and row.get("base_sha", pr["base"]["sha"]) == pr["base"]["sha"], UNKNOWN)
+                and (command == "review" or row.get("base_sha", pr["base"]["sha"]) == pr["base"]["sha"]), UNKNOWN)
         if command == "pr":
             require(row["metadata"] == digest({"title": pr["title"], "body": pr["body"].replace("\r\n", "\n")}),
                     UNKNOWN)
@@ -362,6 +362,14 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
             require(latest and latest["attempt"] == row["review_attempt"]
                     and latest["event"] == row["event"] and latest["head"] == head
                     and latest["base"] == row["base_sha"], UNKNOWN)
+            if row["base_sha"] != pr["base"]["sha"]:
+                import review_recovery
+
+                require(latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES"
+                        and latest["pr"] == pr["number"] and "review_id" in latest, UNKNOWN)
+                review_recovery.confirm_interrupted(api, ops, latest, pr["base"]["sha"], ROOT, runs(api, head))
+                ops.confirm(pr=pr["number"], failed_review=latest["review_id"])
+                return "confirmed"
             if latest["status"] == "prepared":
                 # Прерывание между сохранением intent и разрешением первого POST.
                 ops.save(intent=None)
