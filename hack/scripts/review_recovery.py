@@ -1,0 +1,95 @@
+"""Однократное завершение ранее опубликованного требования исправлений."""
+
+from datetime import datetime, timedelta, timezone
+
+import agent_workflows as flow
+import gh_pr
+import gh_review
+from gh_git import _git
+from gh_issues import number, require, timestamp
+from local_config import Store
+
+
+DENIED = "Сверьте решение владельца, обе базы, запуск и отзыв. Запись запрещена."
+
+
+def permission(api, data, row, discussion):
+    reviews = [r for r in discussion["reviews"] if r["commit_id"] == row["head"]
+               and gh_pr.bot(api, r["user"], "code-review")]
+    require(len(reviews) == 1, DENIED)
+    review = reviews[0]
+    gh_review.check_review(api, row, review)
+    expected = (f"/ai-toolchain fail-review {api.repo_id} {data['issue']} {row['pr']} "
+                f"{row['review_id']} {row['run_id']} {row['head']} {row['base']} {data['base_sha']}")
+    comments = discussion["comments"]
+    require(comments and number(comments[-1]["id"]) == data["failure_comment"], DENIED)
+    comment = comments[-1]
+    require(number(comment["user"]["id"]) == api.owner_id and comment["user"]["type"] == "User"
+            and comment["body"] == expected and comment["created_at"] == comment["updated_at"], DENIED)
+    created = timestamp(comment["created_at"])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    require(timestamp(review["submitted_at"]) < created and timedelta() <= now - created < timedelta(days=1),
+            DENIED)
+
+
+def evidence(api, data, row, root):
+    pr = gh_pr.pull(api, data)
+    base = gh_pr.sha(data["base_sha"])
+    require(pr["head"]["ref"] == f"ai/{data['issue']}" and pr["base"]["sha"] == base
+            and flow.protected_main(api) == base, DENIED)
+    flow.verify_checkout(base, root)
+    if row["base"] != base:
+        _git("merge-base", "--is-ancestor", row["base"], base, cwd=root)
+    gh_review.reread(api, row)
+    result = api.get(f"/repos/{api.repo}/commits/{row['head']}/check-runs?filter=all&per_page=100")
+    runs = [r for r in gh_pr.complete(result["check_runs"], result["total_count"])
+            if r["name"].casefold() == "code-review"]
+    require(len(runs) == 1, DENIED)
+    run = runs[0]
+    completed = run["status"] == "completed"
+    gh_review.check_run(api, row, run, "failure" if completed else None)
+    return pr, completed
+
+
+def finish_failure(api, data, row, journal, ops, view, root, guard):
+    require(row["event"] == "REQUEST_CHANGES" and row["status"] in ("pending", "failure")
+            and row.get("conclusion") == "failure" and row["pr"] == data["pr"]
+            and row.get("review_id") and row.get("run_id"), DENIED)
+    pr, completed = evidence(api, data, row, root)
+    audit = Store(f"review-failure-{api.repo_id}-{row['run_id']}")
+    with audit.locked() as lock:
+        saved, previous = audit.snapshot()
+        if completed and saved is not None:
+            # Сверка уже выполненного PATCH не требует продления разрешения.
+            require(saved["review"] == dict(row, status="pending")
+                    and saved["operations"]["attempt"] == ops.state["attempt"]
+                    and saved["operations"]["intent"] == ops.state["intent"]
+                    and saved["base"] == data["base_sha"] and saved["owner"] == api.owner_id
+                    and saved["comment"] == data["failure_comment"], DENIED)
+        else:
+            permission(api, data, row, view["pulls"][0])
+        if not completed:
+            require(saved is None and row["status"] == "pending",
+                    "Аварийная попытка уже зарегистрирована. Сверьте результат без повтора PATCH.")
+
+            def authorize():
+                require(not evidence(api, data, row, root)[1], DENIED)
+                fresh = guard()
+                permission(api, data, row, fresh["pulls"][0])
+                # Сохраняем резервную копию до сети. Потеря ответа не разрешает повтор.
+                record = dict(review=row, operations=ops.state, owner=api.owner_id,
+                              comment=data["failure_comment"], base=data["base_sha"],
+                              snapshot=fresh["snapshot"], started=datetime.now(timezone.utc).isoformat())
+                flow.save(audit, lock, previous, record)
+                require(audit.snapshot()[0] == record, DENIED)
+
+            api.before_write = authorize
+            try:
+                result = api.send("PATCH", f"/repos/{api.repo}/check-runs/{row['run_id']}",
+                                  {"status": "completed", "conclusion": "failure"})
+            finally:
+                api.before_write = guard
+            gh_review.check_run(api, row, result, "failure")
+        # Итог уже зафиксирован в журнале: штатная сверка не отправляет PATCH.
+        gh_review.recover(api, journal, row, pr, workspace=True)
+        require(journal.latest(row["pr"])["status"] == "failure", DENIED)

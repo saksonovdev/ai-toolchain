@@ -1,6 +1,8 @@
 """Прерывания в одной рабочей копии. Сеть и рабочие журналы не используются."""
 
 from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sys
@@ -11,6 +13,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import local_config
 import reconciliation as rc
+import review_recovery
 import release
 import workspace
 from test_gh_review import BASE, DATA, HEAD, Fixture
@@ -370,6 +373,128 @@ class Reconciliation(unittest.TestCase):
             rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
         self.assertEqual(len(self.api.reviews), 1)
         self.assertEqual(len(self.api.runs), 2)
+
+    def emergency_setup(self, base=TIP):
+        payload = dict(self.review_setup(), event="REQUEST_CHANGES")
+        # Состояние старого CLI: итог сохранён, но PATCH не подтверждён.
+        self.api.lose = "/repos/example/work/check-runs/100"
+        with rc.directory(self.target):
+            self.assertRaisesRegex(rc.Failure, "Нет ответа", rc.guarded_write,
+                                   self.api, "review", payload, rc.gh_pr.run)
+        self.api.runs[0].update(status="in_progress", conclusion=None)
+        self.api.lose = None
+        self.api.writes.clear()
+        self.api.owner_id = 88
+        self.api.pr["base"]["sha"] = base
+        discussion = self.view["pulls"][0]
+        discussion["base_sha"] = base
+        now = datetime.now(timezone.utc) - timedelta(minutes=1)
+        created = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.api.reviews[0]["submitted_at"] = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        discussion["comments"] = [dict(id=55, user=dict(id=88, type="User"),
+                                       created_at=created, updated_at=created,
+                                       body=f"/ai-toolchain fail-review 11 7 3 200 100 {HEAD} {BASE} {base}")]
+        self.replace(rc.flow, "protected_main").return_value = base
+        self.replace(rc.flow, "verify_checkout")
+        self.ancestry = self.replace(review_recovery, "_git")
+        payload.pop("body")
+        return dict(payload, failure_comment=55, review_base=BASE, base_sha=base)
+
+    def emergency(self, payload):
+        with rc.directory(self.target):
+            return rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+
+    def test_emergency_advanced_base_requires_fixes(self):
+        payload = self.emergency_setup()
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.ancestry.assert_called_with("merge-base", "--is-ancestor", BASE, TIP, cwd=self.root)
+        self.assertEqual(self.api.writes, [("PATCH", "/repos/example/work/check-runs/100")])
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+        self.assertEqual(len(self.api.reviews), 1)
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            audit = rc.Store("review-failure-11-100").snapshot()[0]
+            self.assertEqual(audit["review"]["status"], "pending")
+            self.assertEqual(audit["operations"]["intent"]["expected"]["base_sha"], BASE)
+            self.assertEqual(audit["comment"], 55)
+            self.assertEqual(rc.choose(self.api, ops, self.view, TIP, journal), "fix-review")
+        self.assertRaises(rc.Failure, self.emergency, payload)
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(rc.flow.read_state(self.store, 11)[0], ATTEMPT)
+
+    def test_emergency_owner_and_target(self):
+        payload = self.emergency_setup()
+        discussion = self.view["pulls"][0]
+        comment = discussion["comments"][0]
+        for obj, change in (
+                (comment["user"], dict(id=89)), (comment["user"], dict(type="Bot")),
+                (comment, dict(body=comment["body"] + " ")), (comment, dict(updated_at="edited")),
+                (comment, dict(created_at="2000-01-01T00:00:00Z", updated_at="2000-01-01T00:00:00Z")),
+                (discussion, dict(comments=[])), (discussion, dict(reviews=self.api.reviews * 2)),
+                (self.view["admission"], dict(paused=True)), (self.view["admission"], dict(fresh=[])),
+                (self.api.runs[0], dict(app=dict(id=99))), (self.api.runs[0], dict(external_id="other")),
+                (self.api.pr["head"], dict(sha=TREE)), (self.api.reviews[0], dict(state="DISMISSED")),
+                (payload, dict(event="APPROVE")), (payload, dict(failure_comment=54)),
+                (payload, dict(review_base=TIP)), (payload, dict(generation="0" * 32))):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertRaises(rc.Failure, self.emergency, payload)
+        self.ancestry.side_effect = rc.Failure("Базы расходятся")
+        self.assertRaisesRegex(rc.Failure, "Базы расходятся", self.emergency, payload)
+        self.assertFalse(self.api.writes)
+
+    def test_emergency_guard_rechecks_before_audit(self):
+        payload = self.emergency_setup(BASE)
+        changed = deepcopy(self.view)
+        changed["pulls"][0]["comments"].clear()
+        rc.read_view.side_effect = [self.view, changed]
+        self.assertRaises(rc.Failure, self.emergency, payload)
+        self.assertFalse(self.api.writes)
+        rc.read_view.side_effect = None
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.ancestry.assert_not_called()
+
+    def test_emergency_uncertain_never_repeats(self):
+        payload = self.emergency_setup()
+        self.api.lose = "/repos/example/work/check-runs/100"
+        self.assertRaisesRegex(rc.Failure, "Нет ответа", self.emergency, payload)
+        with patch.dict(self.api.runs[0], status="in_progress", conclusion=None):
+            self.assertRaisesRegex(rc.Failure, "без повтора", self.emergency, payload)
+        self.view["pulls"][0]["comments"].clear()
+        self.assertRaises(rc.Failure, self.emergency, dict(payload, failure_comment=56))
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_interrupted_after_journal(self):
+        payload = self.emergency_setup(BASE)
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.view["pulls"][0]["comments"].clear()
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(self.review_step(), "fix-review")
+
+    def test_emergency_scheduler_preserves_failed_review(self):
+        payload = self.emergency_setup(BASE)
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.assertEqual(self.review_step(), "confirmed")
+        with self.operations() as ops:
+            self.assertEqual(ops.state["done"][-1]["proof"]["failed_review"], 200)
+        self.assertEqual(self.review_step(), "fix-review")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_completed_read_only(self):
+        payload = self.emergency_setup()
+        self.api.runs[0].update(status="completed", conclusion="success")
+        self.assertRaises(rc.Failure, self.emergency, payload)
+        self.api.runs[0]["conclusion"] = "failure"
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertFalse(self.api.writes)
+
+    def test_emergency_requires_audit_before_network(self):
+        payload = self.emergency_setup()
+        with patch.object(rc.flow, "save", side_effect=rc.Failure("Нет места")):
+            self.assertRaisesRegex(rc.Failure, "Нет места", self.emergency, payload)
+        self.assertFalse(self.api.writes)
 
     def test_lost_approval_only_finishes_matching_run(self):
         self.api.lose = "/repos/example/work/pulls/3/reviews"
