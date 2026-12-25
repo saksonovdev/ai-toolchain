@@ -362,14 +362,16 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
             require(latest and latest["attempt"] == row["review_attempt"]
                     and latest["event"] == row["event"] and latest["head"] == head
                     and latest["base"] == row["base_sha"], UNKNOWN)
-            if row["base_sha"] != pr["base"]["sha"]:
+            if (latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES"
+                    and "review_id" in latest):
                 import review_recovery
 
-                require(latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES"
-                        and latest["pr"] == pr["number"] and "review_id" in latest, UNKNOWN)
-                review_recovery.confirm_interrupted(api, ops, latest, pr["base"]["sha"], ROOT, runs(api, head))
+                require(latest["pr"] == pr["number"], UNKNOWN)
+                review_recovery.confirm_interrupted(api, ops, latest, pr["base"]["sha"], ROOT,
+                                                    runs(api, head), view["pulls"][0])
                 ops.confirm(pr=pr["number"], failed_review=latest["review_id"])
                 return "confirmed"
+            require(row["base_sha"] == pr["base"]["sha"], UNKNOWN)
             if latest["status"] == "prepared":
                 # Прерывание между сохранением intent и разрешением первого POST.
                 ops.save(intent=None)
@@ -379,9 +381,6 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
             require(latest["status"] in ("success", "failure", "rejected"), UNKNOWN)
             if "review_id" in latest:
                 gh_review.reread(api, latest)
-                if latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES":
-                    ops.confirm(pr=pr["number"], failed_review=latest["review_id"])
-                    return "confirmed"
             if latest["status"] == "success":
                 review_evidence(api, journal, row, runs(api, head))
         else:
