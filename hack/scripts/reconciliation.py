@@ -146,6 +146,13 @@ def read_view(issue):
 
 
 def guarded_write(api, command, data, run):
+    emergency = "failure_comment" in data or "review_base" in data
+    if emergency:
+        require(command == "review" and Path.cwd().parent == TREES
+                and data.get("event") == "REQUEST_CHANGES" and data.get("independent") is True
+                and "body" not in data and "comments" not in data, STALE)
+        number(data.get("failure_comment"))
+        gh_pr.sha(data.get("review_base"))
     if Path.cwd().parent != TREES:
         require("generation" not in data and Store("github-operations").snapshot()[0] is None, STALE)
         return run(api, command, data)
@@ -177,6 +184,10 @@ def guarded_write(api, command, data, run):
         else:
             require("pr" not in data and command in ("assign", "commit", "push", "pr"), STALE)
         intent = expected(api, command, data)
+        if emergency:
+            require(ops.state["intent"] and not ops.state.get("sending"), UNKNOWN)
+            # Сверяем исходное намерение со старой базой. Текущую проверяем отдельно.
+            intent["base_sha"] = data["review_base"]
         if command == "review":
             with gh_review.locked(api) as journal:
                 previous = journal.latest(data["pr"])
@@ -185,7 +196,7 @@ def guarded_write(api, command, data, run):
                         gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
                 elif previous["status"] == "pending":
                     require(ops.state["intent"] is not None, UNKNOWN)
-                elif previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
+                elif not emergency and previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
                     require(previous["status"] != "success", "Для этих вершин уже подтверждено одобрение.")
                     intent["after"] = previous["attempt"]
         if command == "commit":
@@ -208,6 +219,7 @@ def guarded_write(api, command, data, run):
             else:
                 require(ops.state["intent"]["expected"] == intent and
                         human_input(api, fresh) == human_input(api, view), STALE)
+            return fresh
 
         if ops.state["intent"] is not None:
             if command == "review":
@@ -217,6 +229,14 @@ def guarded_write(api, command, data, run):
             require(command == "review" and ops.state["intent"]["expected"] == intent, UNKNOWN)
             with gh_review.locked(api) as journal:
                 row = journal.latest(data["pr"])
+                if emergency:
+                    import review_recovery
+
+                    require(row and row["attempt"] == intent["review_attempt"]
+                            and row["head"] == data["sha"] and row["base"] == intent["base_sha"], UNKNOWN)
+                    review_recovery.finish_failure(api, data, row, journal, ops, view, ROOT, before_write)
+                    ops.confirm(failed_review=row["review_id"])
+                    return {"pr": row["pr"], "status": "failure", "recovered": True}
                 require(row and row["status"] == "pending" and row["head"] == data["sha"]
                         and row["base"] == data["base_sha"] and row["event"] == data["event"]
                         and row["attempt"] == intent["review_attempt"]
@@ -351,6 +371,9 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
             require(latest["status"] in ("success", "failure", "rejected"), UNKNOWN)
             if "review_id" in latest:
                 gh_review.reread(api, latest)
+                if latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES":
+                    ops.confirm(pr=pr["number"], failed_review=latest["review_id"])
+                    return "confirmed"
             if latest["status"] == "success":
                 review_evidence(api, journal, row, runs(api, head))
         else:
@@ -449,6 +472,9 @@ def choose(api, ops, view, base, journal):
         gh_pr.bot(api, r["user"], "code-review") for r in item["reviews"]), UNKNOWN)
     if row:
         require(row["status"] != "pending", gh_review.UNCERTAIN)
+        if (row["status"] == "failure" and row["head"] == head and "review_id" in row
+                and any(r["proof"].get("failed_review") == row["review_id"] for r in ops.state["done"])):
+            return "fix-review"
     request = ops.last("request-review")
     if not request or (request["sha"], request["base_sha"]) != (head, base):
         return "request-review"
