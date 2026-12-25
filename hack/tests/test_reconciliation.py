@@ -513,10 +513,35 @@ class Reconciliation(unittest.TestCase):
         payload = self.emergency_setup(BASE)
         with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
             self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.replace(rc, "runs").return_value = self.api.runs
         self.assertEqual(self.review_step(), "confirmed")
         with self.operations() as ops:
             self.assertEqual(ops.state["done"][-1]["proof"]["failed_review"], 200)
         self.assertEqual(self.review_step(), "fix-review")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_conflicting_review_blocks_both_paths(self):
+        payload = self.emergency_setup(TIP)
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.replace(rc, "runs").return_value = self.api.runs
+        self.api.reviews.append(dict(self.api.reviews[0], id=201, state="APPROVED"))
+        self.assertRaises(rc.Failure, self.emergency, payload)
+        self.assertRaises(rc.Failure, self.review_step, TIP)
+        with self.operations() as ops:
+            self.assertIsNotNone(ops.state["intent"])
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_emergency_same_base_requires_failed_run(self):
+        payload = self.emergency_setup(BASE)
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        checks = self.replace(rc, "runs")
+        checks.return_value = [dict(self.api.runs[0], conclusion="success")]
+        self.assertRaises(rc.Failure, self.review_step)
+        checks.assert_called_once_with(self.api, HEAD)
+        checks.return_value = self.api.runs
+        self.assertEqual(self.review_step(), "confirmed")
         self.assertEqual(len(self.api.writes), 1)
 
     def test_emergency_completed_read_only(self):

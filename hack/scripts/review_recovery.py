@@ -13,12 +13,17 @@ from local_config import Store
 DENIED = "Сверьте решение владельца, обе базы, запуск и отзыв. Запись запрещена."
 
 
-def permission(api, data, row, discussion):
+def unique_review(api, row, discussion):
     reviews = [r for r in discussion["reviews"] if r["commit_id"] == row["head"]
                and gh_pr.bot(api, r["user"], "code-review")]
     require(len(reviews) == 1, DENIED)
     review = reviews[0]
     gh_review.check_review(api, row, review)
+    return review
+
+
+def permission(api, data, row, discussion):
+    review = unique_review(api, row, discussion)
     expected = (f"/ai-toolchain fail-review {api.repo_id} {data['issue']} {row['pr']} "
                 f"{row['review_id']} {row['run_id']} {row['head']} {row['base']} {data['base_sha']}")
     comments = discussion["comments"]
@@ -47,13 +52,16 @@ def audit_store(api, row):
     return Store(f"review-failure-{api.repo_id}-{number(row['run_id'])}")
 
 
-def confirm_interrupted(api, ops, row, base, root, checks):
+def confirm_interrupted(api, ops, row, base, root, checks, discussion):
     """Scheduler сверяет только уже записанный итог аварийной операции."""
     require(row["event"] == "REQUEST_CHANGES" and row["status"] == "failure"
             and row["conclusion"] == "failure" and flow.protected_main(api) == base, DENIED)
     flow.verify_checkout(base, root)
     saved, _ = audit_store(api, row).snapshot()
-    check_audit(api, saved, row, ops, base, root)
+    # У штатного REQUEST_CHANGES на прежней базе нет аварийного аудита.
+    if saved is not None or base != row["base"]:
+        check_audit(api, saved, row, ops, base, root)
+        unique_review(api, row, discussion)
     gh_review.reread(api, row)
     matches = [r for r in checks if r["name"].casefold() == "code-review"]
     require(len(matches) == 1, DENIED)
@@ -90,6 +98,7 @@ def finish_failure(api, data, row, journal, ops, view, root, guard):
         if completed and saved is not None:
             # Сверка уже выполненного PATCH не требует продления разрешения.
             check_audit(api, saved, row, ops, data["base_sha"], root)
+            unique_review(api, row, view["pulls"][0])
             require(saved["comment"] == data["failure_comment"], DENIED)
         else:
             permission(api, data, row, view["pulls"][0])
