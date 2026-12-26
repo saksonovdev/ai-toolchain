@@ -95,17 +95,24 @@ def extended_acl(fd):
         lib.acl_free(acl)
 
 
-def checked(fd, *, directory=False, private=True):
+def checked(fd, *, directory=False, private=True, manifest_parent=None):
     info = os.fstat(fd)
     if info.st_uid != os.geteuid() or info.st_mode & 0o7022:
         raise Failure("Проверьте владельца и запретите постороннюю запись в локальные данные.")
     if not directory:
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
             raise Failure("Нужен обычный файл без дополнительных ссылок.")
         if private and stat.S_IMODE(info.st_mode) != 0o600:
             raise Failure("Установите режим 0600 для локального файла.")
     if sys.platform == "darwin" and extended_acl(fd):
         raise Failure("Обнаружен расширенный ACL. Проверьте права и наследование ACL.")
+    if not directory and info.st_nlink == 0:
+        # При атомарной замене между open и fstat дескриптор ещё указывает на старый файл.
+        if manifest_parent is not None:
+            current = at(manifest_parent, MANIFEST)
+            if current and stat.S_ISREG(current.st_mode) and not os.path.samestat(info, current):
+                raise VersionChanged("Манифест заменён. Повторите чтение.")
+        raise Failure("Открытый файл удалён. Проверьте локальные данные.")
     return info
 
 
@@ -254,7 +261,7 @@ class Store:
                 return None, None
             fd = os.open(MANIFEST, os.O_RDONLY | FLAGS, dir_fd=parent)
             with os.fdopen(fd, "rb") as stream:
-                info = checked(fd)
+                info = checked(fd, manifest_parent=parent)
                 data = stream.read()
                 unchanged(parent, MANIFEST, info)
                 return decode(data), info

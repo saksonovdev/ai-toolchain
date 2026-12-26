@@ -183,28 +183,51 @@ urllib.request.urlopen = fake
         self.setup_status()
         manifest = Path(".local/config/workspace/manifest.json")
         unchanged = local.unchanged
+        checked = local.checked
 
-        def intersect(parent, name, info):
+        def replace():
             nonlocal reads
+            reads += 1
+            if reads in replacements:
+                replacement = manifest.with_suffix(".new")
+                shutil.copy(manifest, replacement)
+                replacement.replace(manifest)
+
+        def before_stat(fd, **kwargs):
+            if "manifest_parent" in kwargs:
+                replace()
+            return checked(fd, **kwargs)
+
+        def after_read(parent, name, info):
             if name == local.MANIFEST:
-                reads += 1
-                if reads in replacements:
-                    replacement = manifest.with_suffix(".new")
-                    shutil.copy(manifest, replacement)
-                    replacement.replace(manifest)
+                replace()
             unchanged(parent, name, info)
 
-        for replacements, expected, checks in [({1}, 3, 1), ({2}, 4, 2), ({1, 2}, 2, 0), ({2, 4}, 4, 2)]:
-            with self.subTest(replacements=replacements), patch.object(local, "unchanged", intersect):
-                reads = 0
-                self.calls.clear()
-                if len(replacements) == 1:
-                    self.assertEqual(ws.configure("status", None, "abc")["status"], "active")
-                else:
-                    with self.assertRaisesRegex(ws.Failure, "Повторите чтение"):
-                        ws.configure("status", None, "abc")
-                self.assertEqual(reads, expected)
-                self.assertEqual(self.calls.count(("get", ws.AUTOMATION)), checks)
+        cases = [({1}, 3, 1), ({2}, 4, 2), ({1, 2}, 2, 0), ({2, 4}, 4, 2)]
+        for target, intersect in [("checked", before_stat), ("unchanged", after_read)]:
+            for replacements, expected, checks in cases:
+                with self.subTest(target=target, replacements=replacements), patch.object(local, target, intersect):
+                    reads = 0
+                    self.calls.clear()
+                    if len(replacements) == 1:
+                        self.assertEqual(ws.configure("status", None, "abc")["status"], "active")
+                    else:
+                        with self.assertRaisesRegex(ws.Failure, "Повторите чтение"):
+                            ws.configure("status", None, "abc")
+                    self.assertEqual(reads, expected)
+                    self.assertEqual(self.calls.count(("get", ws.AUTOMATION)), checks)
+
+    def test_status_rejects_removal_without_replacement(self):
+        self.setup_status()
+        checked = local.checked
+
+        def remove(fd, **kwargs):
+            if "manifest_parent" in kwargs:
+                Path(".local/config/workspace/manifest.json").unlink()
+            return checked(fd, **kwargs)
+
+        with patch.object(local, "checked", remove), self.assertRaisesRegex(ws.Failure, "файл удалён"):
+            ws.configure("status", None, "abc")
 
     def test_status_rejects_invalid_manifest_without_retry(self):
         store = self.setup_status()
@@ -219,6 +242,13 @@ urllib.request.urlopen = fake
                 with self.assertRaises(ws.Failure):
                     ws.configure("status", None, "abc")
                 snapshot.assert_called_once()
+        manifest.write_bytes(local.encode(state))
+        os.link(manifest, manifest.with_suffix(".link"))
+        with patch.object(ws, "Store", return_value=store), \
+                patch.object(store, "snapshot", wraps=store.snapshot) as snapshot:
+            with self.assertRaisesRegex(ws.Failure, "дополнительных ссылок"):
+                ws.configure("status", None, "abc")
+            snapshot.assert_called_once()
         self.assertFalse(self.calls)
 
     def test_status_checks_without_creating_lock(self):
