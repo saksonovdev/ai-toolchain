@@ -394,6 +394,45 @@ class TestReview(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(self.status(), "finishing")
 
+    def refused(self):
+        """Проверка прав отказывает один раз перед PATCH после публикации отзыва."""
+        send = self.api.send
+        refusals = []
+
+        def guard():
+            if len(self.api.writes) == 2 and not refusals:
+                refusals.append(True)
+                raise Failure("Указания изменились до PATCH")
+
+        def guarded(method, path, payload, expected=200):
+            self.api.before_write()
+            return send(method, path, payload, expected)
+
+        self.api.before_write, self.api.send = guard, guarded
+        self.assertRaisesRegex(Failure, "до PATCH", self.publish)
+        self.assertEqual(self.status(), "finishing")
+
+    def test_finishing_requires_running_check(self):
+        """Подготовленный итог завершаем только пока запуск выполняется."""
+        self.refused()
+        self.api.runs[0].update(status="completed", conclusion="failure")
+        with gh_review.locked(self.api) as journal:
+            self.assertRaisesRegex(Failure, "Не совпадают запуск", gh_review.recover,
+                                    self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+            self.assertEqual(journal.latest(3)["status"], "finishing")
+        self.assertEqual(len(self.api.writes), 2)
+
+    def test_publish_recovers_finishing_without_second_review(self):
+        """Вне дерева задачи подготовленный итог завершается только failure."""
+        self.refused()
+        del self.api.send
+        self.api.before_write = None
+        self.assertRaisesRegex(Failure, "Предыдущая попытка сверена", self.publish)
+        self.assertEqual(self.status(), "failure")
+        self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+
     def test_missing_or_damaged_journal(self):
         self.publish()
         path = Path(".local/config/github-review-11/manifest.json")
