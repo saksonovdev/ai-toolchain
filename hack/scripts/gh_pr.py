@@ -225,7 +225,8 @@ def request_review(api, data, journal):
     node = text(pr["node_id"])
     unique(api, data, pr["head"]["ref"])
     row = journal.latest(n)
-    require(not row or row["status"] != "pending", "Сначала сверьте незавершённое ревью.")
+    require(not row or row["status"] not in ("pending", "finishing"),
+            "Сначала сверьте незавершённое ревью.")
     pending = requested(api, node, data)
     gh_issues.authorize(api, data)
     if not pending:

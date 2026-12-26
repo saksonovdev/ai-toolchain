@@ -11,6 +11,9 @@ from local_config import Failure, Store
 
 
 STATES = {"APPROVE": "APPROVED", "COMMENT": "COMMENTED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}
+# prepared: отправка не начиналась; finishing: итог готов, PATCH ещё не разрешён;
+# pending: запрос мог уйти; далее только подтверждённые итоги.
+STATUS = ("prepared", "finishing", "pending", "rejected", "failure", "success", "stale")
 UNCERTAIN = "Результат записи неизвестен. Сверьте попытку с GitHub, не повторяйте запись."
 
 
@@ -28,13 +31,16 @@ class Journal:
                                  "run_id", "review_id", "conclusion"}
                     and key == str(number(row["pr"])) and row["event"] in STATES
                     and re.fullmatch("[0-9a-f]{32}", text(row["attempt"]))
-                    and row["status"] in ("prepared", "pending", "rejected", "failure", "success", "stale"))
+                    and row["status"] in STATUS)
             sha(row["head"])
             sha(row["base"])
             for field in ("run_id", "review_id"):
                 if field in row:
                     number(row[field])
             require("review_id" not in row or "run_id" in row)
+            if row["status"] == "finishing":
+                # Подготовленный итог без отправки отличим от возможного PATCH.
+                require("conclusion" in row)
             if row["status"] in ("success", "failure"):
                 require(row["conclusion"] == row["status"])
             if row["status"] in ("prepared", "rejected"):
@@ -115,14 +121,42 @@ def current_base(api, pr, base):
 
 
 def finish(api, journal, row, conclusion):
-    # После этой точки даже при потере ответа нельзя повторять PATCH.
-    row["conclusion"] = conclusion
-    journal.save(row)
+    """Подготовка итога обратима до проверки прав. После начала отправки PATCH не повторяем."""
+    row = dict(row, conclusion=conclusion)
     path = f"/repos/{api.repo}/check-runs/{row['run_id']}"
-    result = api.send("PATCH", path, {"status": "completed", "conclusion": conclusion})
+    guard = getattr(api, "before_write", None)
+    if guard:
+        # Отказ проверки до разрешения отправки оставляет завершение подготовленным.
+        journal.save(dict(row, status="finishing"))
+
+        def start():
+            guard()
+            # После этого сохранения даже при потере ответа нельзя повторять PATCH.
+            journal.save(dict(row, status="pending"))
+            api.before_write = guard
+
+        api.before_write = start
+    else:
+        journal.save(dict(row, status="pending"))
+    try:
+        result = api.send("PATCH", path, {"status": "completed", "conclusion": conclusion})
+    finally:
+        if guard:
+            api.before_write = guard
     check_run(api, row, result, conclusion)
     check_run(api, row, api.get(path), conclusion)
     journal.save(dict(row, status=conclusion))
+
+
+def verdict(api, row, pr, review, *, workspace):
+    """Успех подтверждаем только текущими доказательствами, иначе завершаем с failure."""
+    if (workspace and row["event"] == "APPROVE" and "review_id" in row
+            and review["state"] == "APPROVED" and pr["head"]["sha"] == row["head"]
+            and current_base(api, pr, row["base"])):
+        from gh_pr import approvals
+        require(approvals(api, {"pr": row["pr"], "sha": row["head"]})[1] == review, UNCERTAIN)
+        return "success"
+    return "failure"
 
 
 def recover(api, journal, row, pr, *, workspace=False):
@@ -144,20 +178,18 @@ def recover(api, journal, row, pr, *, workspace=False):
         row["review_id"] = number(matches[0]["id"])
         check_review(api, row, matches[0], allow_dismissed=True)
 
+    # finishing: отправка не начиналась, запуск ещё выполняется. Иначе сверяем итог с GitHub.
+    finishing = row["status"] == "finishing"
     run = api.get(f"{root}/check-runs/{row['run_id']}")
-    check_run(api, row, run, row.get("conclusion"))
+    check_run(api, row, run, None if finishing else row.get("conclusion"))
+    review = None
     if "review_id" in row:
         review = reread(api, row, allow_dismissed=True)
-    if "conclusion" not in row:
-        conclusion = "failure"
-        if (workspace and row["event"] == "APPROVE" and "review_id" in row
-                and review["state"] == "APPROVED" and pr["head"]["sha"] == row["head"]
-                and current_base(api, pr, row["base"])):
-            from gh_pr import approvals
-            require(approvals(api, {"pr": row["pr"], "sha": row["head"]})[1] == review, UNCERTAIN)
-            conclusion = "success"
-        finish(api, journal, row, conclusion)
+    if finishing or "conclusion" not in row:
+        # PATCH не готовился или доказуемо не отправлялся: один раз завершаем по доказательствам.
+        finish(api, journal, row, verdict(api, row, pr, review, workspace=workspace))
     else:
+        # PATCH мог уйти, в том числе по старому журналу: только сверяем подтверждённый итог.
         status = row["conclusion"]
         if status == "success" and (review["state"] == "DISMISSED" or pr["head"]["sha"] != row["head"]
                                     or not current_base(api, pr, row["base"])):
@@ -190,7 +222,7 @@ def publish(api, data, journal):
     base = sha(pr["base"]["sha"])
     require(data.get("base_sha") == base, "Проверьте diff и передайте актуальный base_sha.")
     previous = journal.latest(data["pr"])
-    if previous and previous["status"] == "pending":
+    if previous and previous["status"] in ("pending", "finishing"):
         recover(api, journal, previous, pr)
     if data["event"] == "APPROVE":
         require(current_base(api, pr, base), "База PR отстаёт от main. Проверьте diff заново.")

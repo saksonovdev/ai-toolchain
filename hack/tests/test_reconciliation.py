@@ -182,7 +182,9 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(resume(), "waiting-worker")
         active.clear()
         self.assertEqual(resume(), "assign")
-        self.assertEqual(resume(), "waiting-worker")
+        # Исполнитель остановился и уже получил этот шаг: нужна сверка, не доставка.
+        self.assertEqual(resume(), "reconcile:assign")
+        self.assertEqual(resume(), "reconcile:assign")
         self.assertEqual(calls, ["/api/session/ses_test/prompt"])
         with self.operations() as ops:
             self.assertNotEqual(ops.state["generation"], ATTEMPT["attempt"])
@@ -344,7 +346,7 @@ class Reconciliation(unittest.TestCase):
             self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
             rc.read_view.side_effect = None
         self.assertEqual(resume(), "independent-review")
-        self.assertEqual(resume(), "waiting-worker")
+        self.assertEqual(resume(), "reconcile:independent-review")
         self.assertEqual(len(deliveries), 2)
         with self.operations() as ops:
             generation = ops.state["generation"]
@@ -629,6 +631,89 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(len(self.api.reviews), 1)
         self.assertEqual(len(self.api.writes), 3)
         self.assertEqual(self.api.runs[0]["conclusion"], "success")
+
+    def refused_completion(self, payload):
+        """Четвёртое чтение — проверка прав перед PATCH после публикации отзыва."""
+        with rc.directory(self.target):
+            rc.read_view.side_effect = [self.view, self.view, self.view, rc.Failure("Сбой чтения")]
+            self.assertRaisesRegex(rc.Failure, "Сбой чтения", rc.guarded_write,
+                                   self.api, "review", payload, rc.gh_pr.run)
+        rc.read_view.side_effect = None
+
+    def test_refused_completion_recovers_once(self):
+        payload = self.review_setup()
+        self.refused_completion(payload)
+        with rc.directory(self.target), rc.gh_review.locked(self.api) as journal:
+            row = journal.latest(3)
+            self.assertEqual((row["status"], row["conclusion"]), ("finishing", "success"))
+        self.assertEqual((len(self.api.runs), len(self.api.reviews), len(self.api.writes)),
+                         (1, 1, 2))
+        self.assertEqual((self.api.runs[0]["status"], self.api.runs[0]["conclusion"]),
+                         ("in_progress", None))
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            self.assertIsNotNone(ops.state["intent"])
+            self.assertEqual(rc.recover_effect(self.api, ops, self.view, HEAD, HEAD,
+                                               self.api.pr, journal), "recover-review")
+        with rc.directory(self.target):
+            result = rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+            self.assertEqual(result, {"pr": 3, "status": "success", "recovered": True})
+        self.assertEqual(len(self.api.writes), 3)
+        self.assertEqual(self.api.writes[-1], ("PATCH", "/repos/example/work/check-runs/100"))
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
+        self.assertEqual(self.api.runs[0]["conclusion"], "success")
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+            self.assertEqual(ops.state["done"][-1]["expected"]["command"], "review")
+
+    def test_finishing_without_intent_never_publishes_twice(self):
+        payload = self.review_setup()
+        self.refused_completion(payload)
+        with self.operations() as ops:
+            ops.save(intent=None)
+        self.assertRaisesRegex(rc.Failure, "Результат записи неизвестен", self.review_step)
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write,
+                              self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertEqual(len(self.api.reviews), 1)
+        with rc.directory(self.target), rc.gh_review.locked(self.api) as journal:
+            self.assertEqual(journal.latest(3)["status"], "finishing")
+
+    def test_resume_reports_stopped_reviewer(self):
+        payload = self.review_setup()
+        self.replace(rc.flow, "protected_main").return_value = BASE
+        self.replace(rc.gh_issues, "run").return_value = self.view
+        session = dict(id="ses_test", title="queue #7 " + ATTEMPT["attempt"], time={},
+                       location=dict(directory=str(self.target)))
+        deliveries = []
+
+        def oc(method, path, body=None):
+            if method == "get":
+                return {} if path.endswith("/active") else [session]
+            deliveries.append(body["text"])
+
+        def resume():
+            return rc.resume(self.api, ATTEMPT, {}, BASE, oc)
+
+        self.refused_completion(payload)
+        self.assertEqual(resume(), "recover-review")
+        self.assertIn("Шаг: recover-review", deliveries[-1])
+        # Ревьюер снова остановился на том же состоянии: повторной доставки нет.
+        with self.operations() as ops:
+            payload["generation"] = ops.state["generation"]
+        with rc.directory(self.target):
+            rc.read_view.side_effect = [self.view, rc.Failure("Сбой чтения")]
+            self.assertRaisesRegex(rc.Failure, "Сбой чтения", rc.guarded_write,
+                                   self.api, "review", payload, rc.gh_pr.run)
+        rc.read_view.side_effect = None
+        self.assertEqual(resume(), "reconcile:recover-review")
+        self.assertEqual(resume(), "reconcile:recover-review")
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(len(self.api.reviews), 1)
+        # Доказательства изменились: действие выбирается заново и доставляется один раз.
+        self.view["snapshot"] = "e" * 64
+        self.assertEqual(resume(), "recover-review")
+        self.assertEqual(len(deliveries), 2)
 
     def test_late_merge_after_dispatcher_exit(self):
         # Выдача уже сохранена, исходный процесс освободил блокировку.
