@@ -195,7 +195,7 @@ def guarded_write(api, command, data, run):
                 if previous is None:
                     require(not ops.last("review") and not any(
                         gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
-                elif previous["status"] == "pending":
+                elif previous["status"] in ("pending", "finishing"):
                     require(ops.state["intent"] is not None, UNKNOWN)
                 elif not emergency and previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
                     require(previous["status"] != "success", "Для этих вершин уже подтверждено одобрение.")
@@ -238,7 +238,7 @@ def guarded_write(api, command, data, run):
                     review_recovery.finish_failure(api, data, row, journal, ops, view, ROOT, before_write)
                     ops.confirm(failed_review=row["review_id"])
                     return {"pr": row["pr"], "status": "failure", "recovered": True}
-                require(row and row["status"] == "pending" and row["head"] == data["sha"]
+                require(row and row["status"] in ("pending", "finishing") and row["head"] == data["sha"]
                         and row["base"] == data["base_sha"] and row["event"] == data["event"]
                         and row["attempt"] == intent["review_attempt"]
                         and data.get("independent") is True, UNKNOWN)
@@ -377,7 +377,7 @@ def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=No
                 # Прерывание между сохранением intent и разрешением первого POST.
                 ops.save(intent=None)
                 return "independent-review"
-            if latest["status"] == "pending":
+            if latest["status"] in ("pending", "finishing"):
                 return "recover-review"
             require(latest["status"] in ("success", "failure", "rejected"), UNKNOWN)
             if "review_id" in latest:
@@ -498,7 +498,7 @@ def choose(api, ops, view, base, journal):
     require(row or not ops.last("review") and not any(
         gh_pr.bot(api, r["user"], "code-review") for r in item["reviews"]), UNKNOWN)
     if row:
-        require(row["status"] != "pending", gh_review.UNCERTAIN)
+        require(row["status"] not in ("pending", "finishing"), gh_review.UNCERTAIN)
         if (row["status"] == "failure" and row["head"] == head and "review_id" in row
                 and any(r["proof"].get("failed_review") == row["review_id"] for r in ops.state["done"])):
             return "fix-review"
@@ -542,11 +542,13 @@ def resume(api, attempt, cfg, base, oc):
             return step
         # Подготовка нового отзыва меняет журнал до первого видимого на GitHub эффекта.
         review = journal.latest(view["linked"][0]) if view["linked"] else None
-        prepared = review["attempt"] if review and review["status"] == "prepared" else None
+        # Каждое состояние попытки ревью передаём один раз, даже при том же снимке.
+        review_state = [review["status"], review["attempt"]] if review else None
         key = digest([session, attempt["attempt"], step, base, view["snapshot"],
-                      _git("rev-parse", "HEAD"), len(ops.state["done"]), prepared])
+                      _git("rev-parse", "HEAD"), len(ops.state["done"]), review_state])
         if ops.state.get("sent") == key:
-            return "waiting-worker"
+            # Исполнитель остановился, уже получив этот шаг. Повторной доставки нет.
+            return "reconcile:" + step
         require(flow.protected_main(api) == base and gh_issues.run(
             api, "issue", {"issue": attempt["issue"]})["snapshot"] == view["snapshot"], STALE)
         generation = secrets.token_hex(16)
