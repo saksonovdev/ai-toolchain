@@ -1,4 +1,4 @@
-"""Однократное завершение ранее опубликованного требования исправлений."""
+"""Однократное отрицательное завершение проверки опубликованного отзыва."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -11,6 +11,7 @@ from local_config import Store
 
 
 DENIED = "Сверьте решение владельца, обе базы, запуск и отзыв. Запись запрещена."
+ORIGINAL = {"REQUEST_CHANGES": "failure", "APPROVE": "success"}
 
 
 def unique_review(api, row, discussion):
@@ -38,7 +39,9 @@ def permission(api, data, row, discussion):
 
 
 def check_audit(api, saved, row, ops, base, root):
-    require(saved and saved["review"] == dict(row, status="pending")
+    original = dict(row, status="pending", conclusion=ORIGINAL[row["event"]])
+    original.pop("retired", None)
+    require(saved and saved["review"] == original
             and saved["operations"]["attempt"] == ops.state["attempt"]
             and saved["operations"]["intent"] == ops.state["intent"]
             and saved["owner"] == api.owner_id, DENIED)
@@ -54,12 +57,12 @@ def audit_store(api, row):
 
 def confirm_interrupted(api, ops, row, base, root, checks, discussion):
     """Scheduler сверяет только уже записанный итог аварийной операции."""
-    require(row["event"] == "REQUEST_CHANGES" and row["status"] == "failure"
+    require(row["event"] in ORIGINAL and row["status"] == "failure"
             and row["conclusion"] == "failure" and flow.protected_main(api) == base, DENIED)
     flow.verify_checkout(base, root)
     saved, _ = audit_store(api, row).snapshot()
     # У штатного REQUEST_CHANGES на прежней базе нет аварийного аудита.
-    if saved is not None or base != row["base"]:
+    if saved is not None or base != row["base"] or row["event"] == "APPROVE":
         check_audit(api, saved, row, ops, base, root)
         unique_review(api, row, discussion)
     gh_review.reread(api, row)
@@ -93,14 +96,18 @@ def evidence(api, data, row, root, snapshot_base):
 
 
 def finish_failure(api, data, row, journal, ops, view, root, guard):
-    require(row["event"] == "REQUEST_CHANGES" and row["status"] in ("pending", "failure")
-            and row.get("conclusion") == "failure" and row["pr"] == data["pr"]
+    require(row["event"] == data["event"] and row["event"] in ORIGINAL
+            and row["status"] in ("pending", "failure")
+            and row.get("conclusion") == (ORIGINAL[row["event"]] if row["status"] == "pending" else "failure")
+            and row["pr"] == data["pr"]
             and row.get("review_id") and row.get("run_id"), DENIED)
     snapshot_base = view["pulls"][0]["base_sha"]
     pr, completed = evidence(api, data, row, root, snapshot_base)
     audit = audit_store(api, row)
     with audit.locked() as lock:
         saved, previous = audit.snapshot()
+        if row["event"] == "APPROVE" and completed:
+            require(saved is not None, DENIED)
         if completed and saved is not None:
             # Сверка уже выполненного PATCH не требует продления разрешения.
             check_audit(api, saved, row, ops, data["base_sha"], root)
@@ -130,6 +137,9 @@ def finish_failure(api, data, row, journal, ops, view, root, guard):
             finally:
                 api.before_write = guard
             gh_review.check_run(api, row, result, "failure")
-        # Итог уже зафиксирован в журнале: штатная сверка не отправляет PATCH.
-        gh_review.recover(api, journal, row, pr, workspace=True)
+        # Сверяем только failure. Исходное ожидание success остаётся в аудите.
+        failed = dict(row, conclusion="failure")
+        if row["event"] == "APPROVE":
+            failed["retired"] = True
+        gh_review.recover(api, journal, failed, pr, workspace=True)
         require(journal.latest(row["pr"])["status"] == "failure", DENIED)
