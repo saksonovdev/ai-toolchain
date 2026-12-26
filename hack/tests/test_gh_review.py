@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import sys
@@ -266,6 +267,95 @@ class TestReview(unittest.TestCase):
         self.assertRaises(Failure, self.publish)
         self.assertEqual(self.status(), "pending")
         self.assertEqual(len(self.api.writes), 2)
+
+    def test_refused_completion_finishes_once(self):
+        """Проверка прав отказала до PATCH: после сверки один PATCH без второго отзыва."""
+        send = self.api.send
+        refusals = []
+
+        def guard():
+            # Отказ только при первом завершении, когда отзыв уже опубликован.
+            if len(self.api.writes) == 2 and not refusals:
+                refusals.append(True)
+                raise Failure("Указания изменились до PATCH")
+
+        def guarded(method, path, payload, expected=200):
+            self.api.before_write()
+            return send(method, path, payload, expected)
+
+        self.api.before_write, self.api.send = guard, guarded
+        self.assertRaisesRegex(Failure, "до PATCH", self.publish)
+        self.assertEqual(self.status(), "finishing")
+        self.assertEqual((len(self.api.runs), len(self.api.reviews), len(self.api.writes)),
+                         (1, 1, 2))
+        self.assertEqual((self.api.runs[0]["status"], self.api.runs[0]["conclusion"]),
+                         ("in_progress", None))
+        with gh_review.locked(self.api) as journal:
+            self.assertEqual(journal.latest(3)["conclusion"], "success")
+            self.api.main_sha = "c" * 40
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        # База ушла до сверки: подтверждаем только failure, но проверка не остаётся in_progress.
+        self.assertEqual(self.status(), "failure")
+        self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+        self.assertRaises(Failure, self.verify)
+
+    def test_refused_completion_recovers_success_on_same_base(self):
+        send = self.api.send
+        refusals = []
+
+        def guard():
+            if len(self.api.writes) == 2 and not refusals:
+                refusals.append(True)
+                raise Failure("Указания изменились до PATCH")
+
+        def guarded(method, path, payload, expected=200):
+            self.api.before_write()
+            return send(method, path, payload, expected)
+
+        self.api.before_write, self.api.send = guard, guarded
+        self.assertRaisesRegex(Failure, "до PATCH", self.publish)
+        with gh_review.locked(self.api) as journal:
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertEqual(self.status(), "success")
+        self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
+        self.verify()
+
+    def test_old_journal_in_progress_never_repeats_patch(self):
+        """Старый журнал: итог сохранён, PATCH не подтверждён. Повтор запрещён."""
+        self.api.lose = RUNS + "/100"
+        self.assertRaises(Failure, self.publish)
+        # GitHub не получил PATCH: запуск всё ещё выполняется.
+        self.api.runs[0].update(status="in_progress", conclusion=None)
+        with gh_review.locked(self.api) as journal:
+            row = journal.latest(3)
+            self.assertEqual((row["status"], row["conclusion"]), ("pending", "success"))
+            self.assertRaisesRegex(Failure, "Не совпадают запуск", gh_review.recover,
+                                    self.api, journal, row, self.api.pr, workspace=True)
+            self.assertEqual(journal.latest(3)["status"], "pending")
+        self.assertEqual(len(self.api.writes), 3)
+        # GitHub подтвердил итог: только сверяем его, без PATCH.
+        self.api.runs[0].update(status="completed", conclusion="success")
+        with gh_review.locked(self.api) as journal:
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertEqual(self.status(), "success")
+        self.assertEqual(len(self.api.writes), 3)
+        self.assertEqual(len(self.api.reviews), 1)
+        self.verify()
+
+    def test_finishing_requires_prepared_conclusion(self):
+        self.publish()
+        path = Path(".local/config/github-review-11/manifest.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["attempts"]["3"]["conclusion"]
+        data["attempts"]["3"]["status"] = "finishing"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertRaises(Failure, self.status)
+        data["attempts"]["3"]["conclusion"] = "success"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.status(), "finishing")
 
     def test_missing_or_damaged_journal(self):
         self.publish()

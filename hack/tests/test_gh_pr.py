@@ -289,6 +289,10 @@ class TestPR(unittest.TestCase):
         self.journal.latest.return_value = dict(status="pending")
         with self.assertRaises(Failure):
             self.request_review()
+        # Подготовленное завершение — тоже незавершённое ревью.
+        self.journal.latest.return_value = dict(status="finishing")
+        with self.assertRaises(Failure):
+            self.request_review()
         self.journal.latest.return_value = dict(status="success", head=HEAD, base=BASE, review_id=55)
         self.assertEqual(self.request_review()["status"], "reviewed")
         self.review.reread.assert_called_once()
