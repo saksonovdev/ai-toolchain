@@ -26,6 +26,10 @@ class Failure(Exception):
     pass
 
 
+class VersionChanged(Failure):
+    """Версия файла по имени отличается от проверенной."""
+
+
 @contextlib.contextmanager
 def storage_errors():
     try:
@@ -145,7 +149,7 @@ def version(info):
 
 def unchanged(parent, name, expected):
     if version(at(parent, name)) != version(expected):
-        raise Failure("Локальные данные изменились. Повторите настройку.")
+        raise VersionChanged("Локальные данные изменились. Повторите настройку.")
 
 
 def remove_own(parent, name, original):
@@ -273,7 +277,8 @@ class Store:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    raise Failure("Настройка уже выполняется в другом процессе.") from None
+                    raise Failure(f"Хранилище {self.parts[-1]} занято в другом процессе. "
+                                  "Дождитесь завершения записи.") from None
                 unchanged(parent, LOCK, info)
             yield parent, fd, info
 
