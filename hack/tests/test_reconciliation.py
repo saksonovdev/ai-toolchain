@@ -374,8 +374,8 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(len(self.api.reviews), 1)
         self.assertEqual(len(self.api.runs), 2)
 
-    def emergency_setup(self, base=TIP):
-        payload = dict(self.review_setup(), event="REQUEST_CHANGES")
+    def emergency_setup(self, base=TIP, event="REQUEST_CHANGES"):
+        payload = dict(self.review_setup(), event=event)
         # Состояние старого CLI: итог сохранён, но PATCH не подтверждён.
         self.api.lose = "/repos/example/work/check-runs/100"
         with rc.directory(self.target):
@@ -403,6 +403,53 @@ class Reconciliation(unittest.TestCase):
     def emergency(self, payload):
         with rc.directory(self.target):
             return rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+
+    def test_retire_approval_requires_evidence(self):
+        payload = self.emergency_setup(TIP, "APPROVE")
+        discussion = self.view["pulls"][0]
+        for obj, change in (
+                (discussion, dict(comments=[])), (discussion, dict(reviews=self.api.reviews * 2)),
+                (self.view["admission"], dict(fresh=[])), (payload, dict(event="REQUEST_CHANGES")),
+                (self.api.runs[0], dict(external_id="other")),
+                (self.api.runs[0], dict(status="completed", conclusion="success")),
+                (self.api.runs[0], dict(status="completed", conclusion="failure")),
+                (self.api.reviews[0], dict(state="DISMISSED"))):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertRaises(rc.Failure, self.emergency, payload)
+        self.assertFalse(self.api.writes)
+
+    def test_retire_approval_lost_response(self):
+        payload = self.emergency_setup(BASE, "APPROVE")
+        self.api.lose = "/repos/example/work/check-runs/100"
+        self.assertRaisesRegex(rc.Failure, "Нет ответа", self.emergency, payload)
+        with patch.dict(self.api.runs[0], status="in_progress", conclusion=None):
+            self.assertRaises(rc.Failure, self.emergency, payload)
+        normal = dict(DATA, generation=ATTEMPT["attempt"], source="queue", issue=7,
+                      snapshot=self.view["snapshot"])
+        with patch.dict(self.api.runs[0], conclusion="success"):
+            self.assertRaises(rc.Failure, self.emergency, normal)
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(self.review_step(), "fix-review")
+        self.assertRaisesRegex(rc.Failure, "Обновите ветку", self.emergency, normal)
+        with self.operations(), rc.gh_review.locked(self.api) as journal:
+            self.assertRaises(rc.Failure, rc.review_evidence, self.api, journal, normal, self.api.runs)
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(len(self.api.reviews), 1)
+
+    def test_retire_approval_interrupted_old_snapshot(self):
+        payload = self.emergency_setup(TIP, "APPROVE")
+        self.api.pr["base"]["sha"] = self.view["pulls"][0]["base_sha"] = BASE
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.replace(rc, "runs").return_value = self.api.runs
+        with patch.object(review_recovery, "audit_store") as audit:
+            audit.return_value.snapshot.return_value = (None, None)
+            self.assertRaises(rc.Failure, self.review_step, TIP)
+        self.assertEqual(self.review_step(TIP), "confirmed")
+        self.assertEqual(self.review_step(TIP), "fix-review")
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(len(self.api.reviews), 1)
 
     def old_snapshot(self):
         payload = self.emergency_setup(TIP)
