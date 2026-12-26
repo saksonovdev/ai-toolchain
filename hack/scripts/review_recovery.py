@@ -68,14 +68,19 @@ def confirm_interrupted(api, ops, row, base, root, checks, discussion):
     gh_review.check_run(api, row, matches[0], "failure")
 
 
-def evidence(api, data, row, root):
-    pr = gh_pr.pull(api, data)
-    base = gh_pr.sha(data["base_sha"])
-    require(pr["head"]["ref"] == f"ai/{data['issue']}" and pr["base"]["sha"] == base
-            and flow.protected_main(api) == base, DENIED)
+def verify_base(api, row, base, root):
+    require(flow.protected_main(api) == gh_pr.sha(base), DENIED)
     flow.verify_checkout(base, root)
     if row["base"] != base:
         _git("merge-base", "--is-ancestor", row["base"], base, cwd=root)
+
+
+def evidence(api, data, row, root, snapshot_base):
+    pr = gh_pr.pull(api, data)
+    base = gh_pr.sha(data["base_sha"])
+    require(pr["head"]["ref"] == f"ai/{data['issue']}" and pr["base"]["sha"] == snapshot_base
+            and snapshot_base in (row["base"], base), DENIED)
+    verify_base(api, row, base, root)
     gh_review.reread(api, row)
     result = api.get(f"/repos/{api.repo}/commits/{row['head']}/check-runs?filter=all&per_page=100")
     runs = [r for r in gh_pr.complete(result["check_runs"], result["total_count"])
@@ -91,7 +96,8 @@ def finish_failure(api, data, row, journal, ops, view, root, guard):
     require(row["event"] == "REQUEST_CHANGES" and row["status"] in ("pending", "failure")
             and row.get("conclusion") == "failure" and row["pr"] == data["pr"]
             and row.get("review_id") and row.get("run_id"), DENIED)
-    pr, completed = evidence(api, data, row, root)
+    snapshot_base = view["pulls"][0]["base_sha"]
+    pr, completed = evidence(api, data, row, root, snapshot_base)
     audit = audit_store(api, row)
     with audit.locked() as lock:
         saved, previous = audit.snapshot()
@@ -107,9 +113,9 @@ def finish_failure(api, data, row, journal, ops, view, root, guard):
                     "Аварийная попытка уже зарегистрирована. Сверьте результат без повтора PATCH.")
 
             def authorize():
-                require(not evidence(api, data, row, root)[1], DENIED)
                 fresh = guard()
                 permission(api, data, row, fresh["pulls"][0])
+                require(not evidence(api, data, row, root, snapshot_base)[1], DENIED)
                 # Сохраняем резервную копию до сети. Потеря ответа не разрешает повтор.
                 record = dict(review=row, operations=ops.state, owner=api.owner_id,
                               comment=data["failure_comment"], base=data["base_sha"],

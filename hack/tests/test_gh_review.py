@@ -35,8 +35,11 @@ class Fixture:
                        head=dict(sha=HEAD, repo=repo), base=dict(sha=BASE, ref="main", repo=repo))
         self.runs, self.reviews, self.writes = [], [], []
         self.reject = self.lose = None
+        self.main_sha = BASE
 
     def get(self, path):
+        if path == ROOT + "/branches/main":
+            return dict(name="main", protected=True, commit=dict(sha=self.main_sha))
         if path == PR:
             return deepcopy(self.pr)
         if path == ROOT + f"/commits/{HEAD}/check-runs?filter=all&per_page=100":
@@ -95,6 +98,27 @@ class TestReview(unittest.TestCase):
     def status(self):
         with gh_review.locked(self.api) as journal:
             return journal.latest(3)["status"]
+
+    def test_stale_snapshot_cannot_approve(self):
+        self.api.main_sha = "c" * 40
+        self.assertRaises(Failure, self.publish)
+        self.assertFalse(self.api.writes)
+
+    def test_main_advances_during_approval(self):
+        for sequence in ([BASE, HEAD], [BASE, BASE, HEAD]):
+            with patch("agent_workflows.protected_main", side_effect=sequence):
+                self.assertRaises(Failure, self.publish)
+            self.assertEqual(self.api.runs[-1]["conclusion"], "failure")
+        self.assertEqual(len(self.api.reviews), 1)
+
+    def test_lost_approval_on_old_snapshot(self):
+        self.api.lose = REVIEWS
+        self.assertRaises(Failure, self.publish)
+        self.api.main_sha = "c" * 40
+        with gh_review.locked(self.api) as journal:
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertEqual(self.status(), "failure")
+        self.assertEqual(self.api.runs[-1]["conclusion"], "failure")
 
     def test_same_sha_new_approval(self):
         for event in ("COMMENT", "REQUEST_CHANGES", "APPROVE"):
@@ -216,7 +240,7 @@ class TestReview(unittest.TestCase):
         self.assertFalse(self.api.writes)
         changed = deepcopy(self.api.pr)
         changed["base"]["sha"] = "c" * 40
-        with patch.object(self.api, "get", side_effect=[self.api.pr, changed]):
+        with patch.object(gh_review, "pull", side_effect=[self.api.pr, changed]):
             self.assertRaises(Failure, self.publish)
         self.assertEqual(self.status(), "pending")
         self.assertIsNone(self.api.runs[0]["conclusion"])

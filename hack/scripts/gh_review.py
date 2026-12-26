@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import re
 import secrets
 
+import agent_workflows
 import gh_api
 from gh_pr import bot, complete, number, pull, require, sha, text
 from local_config import Failure, Store
@@ -108,6 +109,11 @@ def verify(api, data, base, journal, run, review):
     return reread(api, row)
 
 
+def current_base(api, pr, base):
+    return (pr["base"]["sha"] == base and
+            (pr["base"]["ref"] != "main" or agent_workflows.protected_main(api) == base))
+
+
 def finish(api, journal, row, conclusion):
     # После этой точки даже при потере ответа нельзя повторять PATCH.
     row["conclusion"] = conclusion
@@ -146,7 +152,7 @@ def recover(api, journal, row, pr, *, workspace=False):
         conclusion = "failure"
         if (workspace and row["event"] == "APPROVE" and "review_id" in row
                 and review["state"] == "APPROVED" and pr["head"]["sha"] == row["head"]
-                and pr["base"]["sha"] == row["base"]):
+                and current_base(api, pr, row["base"])):
             from gh_pr import approvals
             require(approvals(api, {"pr": row["pr"], "sha": row["head"]})[1] == review, UNCERTAIN)
             conclusion = "success"
@@ -154,7 +160,7 @@ def recover(api, journal, row, pr, *, workspace=False):
     else:
         status = row["conclusion"]
         if status == "success" and (review["state"] == "DISMISSED" or pr["head"]["sha"] != row["head"]
-                                    or pr["base"]["sha"] != row["base"]):
+                                    or not current_base(api, pr, row["base"])):
             status = "stale"
         journal.save(dict(row, status=status))
     if not workspace:
@@ -186,6 +192,8 @@ def publish(api, data, journal):
     previous = journal.latest(data["pr"])
     if previous and previous["status"] == "pending":
         recover(api, journal, previous, pr)
+    if data["event"] == "APPROVE":
+        require(current_base(api, pr, base), "База PR отстаёт от main. Проверьте diff заново.")
 
     row = dict(pr=data["pr"], head=data["sha"], base=base, event=data["event"],
                attempt=secrets.token_hex(16), status="pending")
@@ -217,6 +225,9 @@ def publish(api, data, journal):
     row["run_id"] = number(run["id"])
     check_run(api, row, run)
     journal.save(row)
+    if row["event"] == "APPROVE" and not current_base(api, pr, base):
+        finish(api, journal, row, "failure")
+        raise Failure("База изменилась до публикации одобрения. Проверьте diff заново.")
     try:
         review = api.send("POST", reviews(api, row), payload)
     except gh_api.Rejected:
@@ -229,5 +240,9 @@ def publish(api, data, journal):
     require(actual["base"]["sha"] == base and actual["base"]["ref"] == pr["base"]["ref"],
             "База изменилась. Проверьте diff заново.")
     reread(api, row)
-    finish(api, journal, row, "success" if row["event"] == "APPROVE" else "failure")
+    approved = row["event"] == "APPROVE"
+    if approved and not current_base(api, actual, base):
+        finish(api, journal, row, "failure")
+        raise Failure("База изменилась после отзыва. Проверьте diff заново.")
+    finish(api, journal, row, "success" if approved else "failure")
     return {"pr": data["pr"], "sha": data["sha"], "review": row["review_id"]}

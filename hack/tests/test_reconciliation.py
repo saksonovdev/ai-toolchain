@@ -404,6 +404,52 @@ class Reconciliation(unittest.TestCase):
         with rc.directory(self.target):
             return rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
 
+    def old_snapshot(self):
+        payload = self.emergency_setup(TIP)
+        # GitHub: base.sha остаётся прежней, refs/heads/main уже продвинулась.
+        self.api.pr["base"]["sha"] = self.view["pulls"][0]["base_sha"] = BASE
+        return payload
+
+    def test_old_snapshot_lost_response_and_fix(self):
+        payload = self.old_snapshot()
+        self.api.lose = "/repos/example/work/check-runs/100"
+        self.assertRaisesRegex(rc.Failure, "Нет ответа", self.emergency, payload)
+        self.view["pulls"][0]["comments"].clear()
+        self.assertEqual(self.emergency(payload)["status"], "failure")
+        self.assertEqual(self.review_step(TIP), "fix-review")
+        self.assertEqual(len(self.api.writes), 1)
+        self.assertEqual(len(self.api.reviews), 1)
+        with patch.dict(self.api.pr["base"], sha=TREE), patch.dict(self.view["pulls"][0], base_sha=TREE):
+            self.assertRaises(rc.Failure, self.review_step, TIP)
+        with self.operations() as ops, rc.gh_review.locked(self.api) as journal:
+            with patch.dict(journal.latest(3), status="success", event="APPROVE", conclusion="success"):
+                self.assertRaises(rc.Failure, rc.choose, self.api, ops, self.view, TIP, journal)
+
+    def test_old_snapshot_scheduler_requires_audit(self):
+        payload = self.old_snapshot()
+        with patch.object(rc.Operations, "confirm", side_effect=rc.Failure("Прерывание")):
+            self.assertRaisesRegex(rc.Failure, "Прерывание", self.emergency, payload)
+        self.replace(rc, "runs").return_value = self.api.runs
+        with patch.object(review_recovery, "audit_store") as audit:
+            audit.return_value.snapshot.return_value = (None, None)
+            self.assertRaises(rc.Failure, self.review_step, TIP)
+        self.assertEqual(self.review_step(TIP), "confirmed")
+        self.assertEqual(self.review_step(TIP), "fix-review")
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_old_snapshot_rejects_mismatch_before_patch(self):
+        payload = self.old_snapshot()
+        self.assertRaises(rc.Failure, self.emergency, dict(payload, base_sha=BASE))
+        with patch.dict(self.api.pr["base"], sha=TREE), patch.dict(self.view["pulls"][0], base_sha=TREE):
+            self.assertRaises(rc.Failure, self.emergency, payload)
+        with patch.dict(self.api.pr["base"], sha=TIP):
+            self.assertRaises(rc.Failure, self.emergency, payload)
+        with patch.dict(self.api.pr["head"], sha=TREE):
+            self.assertRaises(rc.Failure, self.emergency, payload)
+        rc.flow.protected_main.side_effect = [TIP, TREE]
+        self.assertRaises(rc.Failure, self.emergency, payload)
+        self.assertFalse(self.api.writes)
+
     def test_emergency_advanced_base_requires_fixes(self):
         payload = self.emergency_setup()
         self.assertEqual(self.emergency(payload)["status"], "failure")
