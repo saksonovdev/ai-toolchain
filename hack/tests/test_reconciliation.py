@@ -762,6 +762,32 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(resume(), "recover-review")
         self.assertEqual(len(deliveries), 2)
 
+    def test_resume_delivers_once_per_review_state(self):
+        payload = self.review_setup()
+        self.replace(rc.flow, "protected_main").return_value = BASE
+        self.replace(rc.gh_issues, "run").return_value = self.view
+        session = dict(id="ses_test", title="queue #7 " + ATTEMPT["attempt"], time={},
+                       location=dict(directory=str(self.target)))
+        deliveries = []
+
+        def oc(method, path, body=None):
+            if method == "get":
+                return {} if path.endswith("/active") else [session]
+            deliveries.append(body["text"])
+
+        def resume():
+            return rc.resume(self.api, ATTEMPT, {}, BASE, oc)
+
+        self.refused_completion(payload)
+        self.assertEqual(resume(), "recover-review")
+        self.assertEqual(resume(), "reconcile:recover-review")
+        # Состояние попытки изменилось без смены снимка: одна новая доставка.
+        with rc.directory(self.target), rc.gh_review.locked(self.api) as journal:
+            journal.save(dict(journal.latest(3), status="pending"))
+        self.assertEqual(resume(), "recover-review")
+        self.assertEqual(resume(), "reconcile:recover-review")
+        self.assertEqual(len(deliveries), 2)
+
     def test_late_merge_after_dispatcher_exit(self):
         # Выдача уже сохранена, исходный процесс освободил блокировку.
         with self.operations() as ops:
