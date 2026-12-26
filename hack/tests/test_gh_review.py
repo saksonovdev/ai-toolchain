@@ -285,6 +285,7 @@ class TestReview(unittest.TestCase):
 
         self.api.before_write, self.api.send = guard, guarded
         self.assertRaisesRegex(Failure, "до PATCH", self.publish)
+        self.assertIs(self.api.before_write, guard)
         self.assertEqual(self.status(), "finishing")
         self.assertEqual((len(self.api.runs), len(self.api.reviews), len(self.api.writes)),
                          (1, 1, 2))
@@ -294,6 +295,7 @@ class TestReview(unittest.TestCase):
             self.assertEqual(journal.latest(3)["conclusion"], "success")
             self.api.main_sha = "c" * 40
             gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertIs(self.api.before_write, guard)
         # База ушла до сверки: подтверждаем только failure, но проверка не остаётся in_progress.
         self.assertEqual(self.status(), "failure")
         self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
@@ -318,10 +320,45 @@ class TestReview(unittest.TestCase):
         self.assertRaisesRegex(Failure, "до PATCH", self.publish)
         with gh_review.locked(self.api) as journal:
             gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertIs(self.api.before_write, guard)
         self.assertEqual(self.status(), "success")
         self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
         self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
         self.verify()
+
+    def test_refused_completion_waits_for_human_changes_requested(self):
+        """Чужое требование исправлений останавливает сверку до PATCH."""
+        send = self.api.send
+        refusals = []
+
+        def guard():
+            if len(self.api.writes) == 2 and not refusals:
+                refusals.append(True)
+                raise Failure("Указания изменились до PATCH")
+
+        def guarded(method, path, payload, expected=200):
+            self.api.before_write()
+            return send(method, path, payload, expected)
+
+        self.api.before_write, self.api.send = guard, guarded
+        self.assertRaisesRegex(Failure, "до PATCH", self.publish)
+        human = dict(id=99, login="owner", type="User")
+        self.api.reviews.append(dict(id=300, commit_id=HEAD, state="CHANGES_REQUESTED",
+                                     user=human, body="Переделай"))
+        with gh_review.locked(self.api) as journal:
+            self.assertRaisesRegex(Failure, "Устраните замечания", gh_review.recover,
+                                    self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+            self.assertEqual(journal.latest(3)["status"], "finishing")
+        self.assertIs(self.api.before_write, guard)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertEqual(self.api.runs[0]["status"], "in_progress")
+        # Участник снял требование: сверка завершает проверку один раз.
+        self.api.reviews.append(dict(id=301, commit_id=HEAD, state="APPROVED", user=human, body="Ок"))
+        with gh_review.locked(self.api) as journal:
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertEqual(self.status(), "success")
+        self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 3))
 
     def test_old_journal_in_progress_never_repeats_patch(self):
         """Старый журнал: итог сохранён, PATCH не подтверждён. Повтор запрещён."""
