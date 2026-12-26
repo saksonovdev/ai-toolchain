@@ -25,7 +25,7 @@ class Journal:
                 and isinstance(self.data["attempts"], dict))
         for key, row in self.data["attempts"].items():
             require(set(row) <= {"pr", "head", "base", "attempt", "event", "status",
-                                 "run_id", "review_id", "conclusion"}
+                                 "run_id", "review_id", "conclusion", "retired"}
                     and key == str(number(row["pr"])) and row["event"] in STATES
                     and re.fullmatch("[0-9a-f]{32}", text(row["attempt"]))
                     and row["status"] in ("prepared", "pending", "rejected", "failure", "success", "stale"))
@@ -41,6 +41,9 @@ class Journal:
                 require("run_id" not in row)
             if row["status"] == "stale":
                 require(row["conclusion"] == "success")
+            if "retired" in row:
+                require(row["retired"] is True and row["event"] == "APPROVE"
+                        and row["status"] == "failure" and "review_id" in row)
             if "conclusion" in row:
                 require(row["conclusion"] in ("success", "failure") and "run_id" in row)
                 if row["conclusion"] == "success":
@@ -127,6 +130,9 @@ def finish(api, journal, row, conclusion):
 
 def recover(api, journal, row, pr, *, workspace=False):
     """Не возобновляем публикацию: сверяем итог или закрываем незавершённый запуск."""
+    if row.get("conclusion") == "success":
+        from review_recovery import audit_store
+        require(audit_store(api, row).snapshot()[0] is None, UNCERTAIN)
     root = f"/repos/{api.repo}"
     if "run_id" not in row:
         result = api.get(f"{root}/commits/{row['head']}/check-runs?filter=all&per_page=100")

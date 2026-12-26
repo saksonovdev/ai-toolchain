@@ -149,7 +149,7 @@ def guarded_write(api, command, data, run):
     emergency = "failure_comment" in data or "review_base" in data
     if emergency:
         require(command == "review" and Path.cwd().parent == TREES
-                and data.get("event") == "REQUEST_CHANGES" and data.get("independent") is True
+                and data.get("event") in ("REQUEST_CHANGES", "APPROVE") and data.get("independent") is True
                 and "body" not in data and "comments" not in data, STALE)
         number(data.get("failure_comment"))
         gh_pr.sha(data.get("review_base"))
@@ -197,6 +197,8 @@ def guarded_write(api, command, data, run):
                         gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
                 elif previous["status"] == "pending":
                     require(ops.state["intent"] is not None, UNKNOWN)
+                elif not emergency and previous["head"] == data["sha"] and previous.get("retired"):
+                    raise Failure("Обновите ветку PR перед новым ревью.")
                 elif not emergency and previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
                     require(previous["status"] != "success", "Для этих вершин уже подтверждено одобрение.")
                     intent["after"] = previous["attempt"]
@@ -363,8 +365,8 @@ def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=No
             require(latest and latest["attempt"] == row["review_attempt"]
                     and latest["event"] == row["event"] and latest["head"] == head
                     and latest["base"] == row["base_sha"], UNKNOWN)
-            if (latest["status"] == "failure" and latest["event"] == "REQUEST_CHANGES"
-                    and "review_id" in latest):
+            if (latest["status"] == "failure" and "review_id" in latest
+                    and (latest["event"] == "REQUEST_CHANGES" or latest.get("retired"))):
                 import review_recovery
 
                 require(latest["pr"] == pr["number"], UNKNOWN)
@@ -441,7 +443,7 @@ def check_old_snapshot(api, ops, pr, base, journal, remote):
     row = journal.latest(pr["number"])
     require(row and row["pr"] == pr["number"] and row["head"] == remote
             and row["base"] == pr["base"]["sha"] and row["status"] == "failure"
-            and row["event"] == "REQUEST_CHANGES" and "review_id" in row, UNKNOWN)
+            and (row["event"] == "REQUEST_CHANGES" or row.get("retired")) and "review_id" in row, UNKNOWN)
     if ops.state["intent"] and ops.state["intent"]["expected"]["command"] == "review":
         # recover_effect проверит намерение, аудит и результат запуска.
         return
