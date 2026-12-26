@@ -178,7 +178,8 @@ def guarded_write(api, command, data, run):
         if view["pulls"]:
             pull = view["pulls"][0]
             require(data.get("pr") == pull["pr"]["number"] and
-                    data.get("base_sha") == pull["base_sha"], STALE)
+                    (data.get("base_sha") == pull["base_sha"]
+                     or emergency and data["review_base"] == pull["base_sha"]), STALE)
             if command not in ("push", "commit"):
                 require(pull["sha"] == data["sha"], STALE)
         else:
@@ -320,7 +321,7 @@ def remote_head(api, branch):
     return gh_pr.sha(found[0]["sha"]) if found else None
 
 
-def recover_effect(api, ops, view, head, remote, pr, journal):
+def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=None):
     """Подтверждаем только наблюдаемый эффект. Отсутствие ответа запрещает повтор."""
     row = ops.state["intent"]["expected"]
     command = row["command"]
@@ -367,7 +368,7 @@ def recover_effect(api, ops, view, head, remote, pr, journal):
                 import review_recovery
 
                 require(latest["pr"] == pr["number"], UNKNOWN)
-                review_recovery.confirm_interrupted(api, ops, latest, pr["base"]["sha"], ROOT,
+                review_recovery.confirm_interrupted(api, ops, latest, current_base or pr["base"]["sha"], ROOT,
                                                     runs(api, head), view["pulls"][0])
                 ops.confirm(pr=pr["number"], failed_review=latest["review_id"])
                 return "confirmed"
@@ -435,6 +436,23 @@ def ci_step(api, data, checks):
     return "merge" if all(r["conclusion"] == "success" for r in checks) else "fix-ci"
 
 
+def check_old_snapshot(api, ops, pr, base, journal, remote):
+    """Старый снимок допустим только на пути к исправлению замечаний."""
+    row = journal.latest(pr["number"])
+    require(row and row["pr"] == pr["number"] and row["head"] == remote
+            and row["base"] == pr["base"]["sha"] and row["status"] == "failure"
+            and row["event"] == "REQUEST_CHANGES" and "review_id" in row, UNKNOWN)
+    if ops.state["intent"] and ops.state["intent"]["expected"]["command"] == "review":
+        # recover_effect проверит намерение, аудит и результат запуска.
+        return
+    require(any(r["proof"].get("failed_review") == row["review_id"] for r in ops.state["done"])
+            and (not ops.state["intent"] or ops.state["intent"]["expected"]["command"] in ("commit", "push")),
+            UNKNOWN)
+    import review_recovery
+
+    review_recovery.verify_base(api, row, base, ROOT)
+
+
 def choose(api, ops, view, base, journal):
     admitted(view, ops.state)
     branch = f"ai/{ops.state['issue']}"
@@ -447,11 +465,13 @@ def choose(api, ops, view, base, journal):
         item = view["pulls"][0]
         data = {"pr": item["pr"]["number"], "sha": remote, "base_sha": base, "issue": ops.state["issue"]}
         pr = gh_pr.pull(api, data)
-        require(item["sha"] == remote and item["base_sha"] == base == pr["base"]["sha"]
+        require(item["sha"] == remote and item["base_sha"] == pr["base"]["sha"]
                 and pr["head"]["ref"] == branch and pr["id"] == item["pr"]["id"]
                 and gh_pr.text(pr["body"]).splitlines()[0] == f"Closes #{data['issue']}", UNKNOWN)
+        if item["base_sha"] != base:
+            check_old_snapshot(api, ops, pr, base, journal, remote)
     if ops.state["intent"] is not None:
-        return recover_effect(api, ops, view, head, remote, pr, journal)
+        return recover_effect(api, ops, view, head, remote, pr, journal, current_base=base)
     require((pr and pr["number"]) == ops.pull_number(), UNKNOWN)
     if remote:
         gh_history.verify(api, branch, [remote], published=remote, issue=ops.state["issue"])
