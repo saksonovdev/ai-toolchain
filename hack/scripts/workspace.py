@@ -18,7 +18,7 @@ import gh_runtime as gh
 import recovery
 import reconciliation
 from gh_issues import require
-from local_config import Failure, Store, git
+from local_config import Failure, Store, VersionChanged, git, version
 
 
 REPO = "saksonovdev/ai-toolchain"
@@ -354,15 +354,46 @@ cleared=true, generation={state.get('attempt')}, при наличии PR так
         os.chdir(ROOT)
 
 
+def workspace_snapshot(store, initialize=False):
+    state, previous = store.snapshot()
+    if state is None:
+        require(initialize, "Сначала выполните task workspace:agents:setup.")
+        state = {"root": str(ROOT), "repo_id": REPO_ID, "enabled": False}
+    require(state["root"] == str(ROOT) and state["repo_id"] == REPO_ID
+            and type(state["enabled"]) is bool, "Сверьте локальный манифест workspace.")
+    return state, previous
+
+
+def checked_timer(state, create=False):
+    for role in ROLES:
+        require(role in state and check_session(role, oc("get", "/api/session/" + state[role]))
+                == state[role], "Сверьте сессии OpenCode.")
+    return timer(state, create=create)
+
+
+def automation_status(store):
+    for _ in range(2):
+        try:
+            state, previous = workspace_snapshot(store)
+        except VersionChanged:
+            continue
+        item = checked_timer(state)
+        attempt = pending()
+        try:
+            _, current = workspace_snapshot(store)
+        except VersionChanged:
+            continue
+        if version(previous) == version(current):
+            return {**state, "status": item["status"], "attempt": attempt or "idle"}
+    raise Failure("Состояние workspace менялось во время проверки. Повторите чтение статуса.")
+
+
 def configure(command, client, sha):
     store = Store("workspace")
+    if command == "status":
+        return automation_status(store)
     with store.locked() as lock:
-        state, previous = store.snapshot()
-        if state is None:
-            require(command == "sessions", "Сначала выполните task workspace:agents:setup.")
-            state = {"root": str(ROOT), "repo_id": REPO_ID, "enabled": False}
-        require(state["root"] == str(ROOT) and state["repo_id"] == REPO_ID
-                and type(state["enabled"]) is bool, "Сверьте локальный манифест workspace.")
+        state, previous = workspace_snapshot(store, initialize=command == "sessions")
 
         def save():
             nonlocal previous
@@ -375,10 +406,7 @@ def configure(command, client, sha):
         if command == "stop":
             state["enabled"] = False
             save()
-        for role in ROLES:
-            require(role in state and check_session(role, oc("get", "/api/session/" + state[role]))
-                    == state[role], "Сверьте сессии OpenCode.")
-        item = timer(state, create=command == "monitor")
+        item = checked_timer(state, create=command == "monitor")
         path = AUTOMATION + "/" + item["id"]
         if command == "stop" and item["status"] == "active":
             item = oc("post", path + "/pause")
@@ -489,7 +517,8 @@ def online(command, cfg, record, sha):
         expected = os.environ.get("RETRY", "")
 
         def start(attempt):
-            latest = configure("status", client, sha)
+            # Перед запуском исключаем пересечение проверки с записью.
+            latest = configure("preflight", client, sha)
             require(latest["enabled"] and latest["status"] == "active"
                     and "sending" not in latest and binding() == (cfg, record))
             view = flow.gh_issues.run(client, "issue", {"issue": attempt["issue"]})

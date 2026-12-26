@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import local_config as local
 import workspace as ws
 
 
@@ -114,6 +115,131 @@ urllib.request.urlopen = fake
         self.assertFalse(self.state["enabled"])
 
     @unittest.skipUnless(sys.platform == "darwin", "Хранилище использует ACL macOS")
+    def setup_status(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        subprocess.run(["git", "init", "-q"], check=True,
+                       env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null",
+                            "GIT_CONFIG_NOSYSTEM": "1"})
+        Path(".gitignore").write_text("/.local/\n")
+        trees = patch.object(ws, "TREES", Path.cwd() / "trees")
+        trees.start()
+        self.addCleanup(trees.stop)
+        ws.configure("sessions", None, "abc")
+        ws.configure("monitor", None, "abc")
+        self.calls.clear()
+        return ws.Store("workspace")
+
+    def test_status_then_tick(self):
+        self.setup_status()
+        calls = []
+
+        def intersect(method, path):
+            if not calls:
+                calls.append(path)
+                ws.configure("tick", None, "abc")
+            return self.oc(method, path)
+
+        with patch.object(ws, "oc", side_effect=intersect), \
+                patch.object(ws, "tick", side_effect=lambda c, state, sha, save: state.update(last_main=sha)):
+            result = ws.configure("status", None, "abc")
+        self.assertEqual(result["last_main"], "abc")
+        self.assertEqual(self.calls.count(("get", ws.AUTOMATION)), 3)
+
+    def test_tick_then_status_and_second_writer(self):
+        store = self.setup_status()
+
+        def intersect(client, state, sha, save):
+            before = store.snapshot()
+            self.assertEqual(ws.configure("status", None, sha)["attempt"], "idle")
+            self.assertEqual(store.snapshot(), before)
+            for command in ("tick", "preflight"):
+                with self.assertRaisesRegex(ws.Failure, "Хранилище workspace занято") as error:
+                    ws.configure(command, None, sha)
+                self.assertNotIn("/", str(error.exception))
+            return "monitor"
+
+        with patch.object(ws, "tick", side_effect=intersect) as tick:
+            self.assertEqual(ws.configure("tick", None, "abc")["status"], "monitor")
+            tick.assert_called_once()
+        self.assertTrue(all(method == "get" for method, _ in self.calls))
+
+    def test_status_rejects_unstable_snapshot(self):
+        store = self.setup_status()
+
+        def replace():
+            with store.locked() as lock:
+                state, previous = store.snapshot()
+                ws.flow.save(store, lock, previous, state)
+
+        with patch.object(ws, "pending", side_effect=replace) as pending:
+            with self.assertRaisesRegex(ws.Failure, "Повторите чтение"):
+                ws.configure("status", None, "abc")
+            self.assertEqual(pending.call_count, 2)
+
+    def test_replace_during_status_reads(self):
+        self.setup_status()
+        manifest = Path(".local/config/workspace/manifest.json")
+        unchanged = local.unchanged
+
+        def intersect(parent, name, info):
+            nonlocal reads
+            if name == local.MANIFEST:
+                reads += 1
+                if reads in replacements:
+                    replacement = manifest.with_suffix(".new")
+                    shutil.copy(manifest, replacement)
+                    replacement.replace(manifest)
+            unchanged(parent, name, info)
+
+        for replacements, expected, checks in [({1}, 3, 1), ({2}, 4, 2), ({1, 2}, 2, 0), ({2, 4}, 4, 2)]:
+            with self.subTest(replacements=replacements), patch.object(local, "unchanged", intersect):
+                reads = 0
+                self.calls.clear()
+                if len(replacements) == 1:
+                    self.assertEqual(ws.configure("status", None, "abc")["status"], "active")
+                else:
+                    with self.assertRaisesRegex(ws.Failure, "Повторите чтение"):
+                        ws.configure("status", None, "abc")
+                self.assertEqual(reads, expected)
+                self.assertEqual(self.calls.count(("get", ws.AUTOMATION)), checks)
+
+    def test_status_rejects_invalid_manifest_without_retry(self):
+        store = self.setup_status()
+        manifest = Path(".local/config/workspace/manifest.json")
+        state = store.snapshot()[0]
+        for mode, data in [(0o644, local.encode(state)), (0o600, b"{"),
+                           (0o600, local.encode(dict(state, repo_id=0)))]:
+            manifest.write_bytes(data)
+            manifest.chmod(mode)
+            with self.subTest(mode=mode), patch.object(ws, "Store", return_value=store), \
+                    patch.object(store, "snapshot", wraps=store.snapshot) as snapshot:
+                with self.assertRaises(ws.Failure):
+                    ws.configure("status", None, "abc")
+                snapshot.assert_called_once()
+        self.assertFalse(self.calls)
+
+    def test_status_checks_without_creating_lock(self):
+        store = self.setup_status()
+        lock = Path(".local/config/workspace/manifest.json.lock")
+        lock.unlink()
+        before = store.snapshot()
+        self.assertEqual(ws.configure("status", None, "abc")["status"], "active")
+        with patch.object(ws, "pending", side_effect=ws.Failure("журнал")):
+            with self.assertRaisesRegex(ws.Failure, "журнал"):
+                ws.configure("status", None, "abc")
+        with patch.dict(self.entries[0], sessionID="other"), self.assertRaises(ws.Failure):
+            ws.configure("status", None, "abc")
+        with patch.dict(self.roles["ses_0"], title="other"), self.assertRaises(ws.Failure):
+            ws.configure("status", None, "abc")
+        with patch.object(ws, "ROOT", Path.cwd()), self.assertRaises(ws.Failure):
+            ws.configure("status", None, "abc")
+        self.assertEqual(before, store.snapshot())
+        self.assertFalse(lock.exists())
+        self.assertTrue(all(method == "get" for method, _ in self.calls))
+
     def test_real_worktree(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
