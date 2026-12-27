@@ -197,6 +197,9 @@ def guarded_write(api, command, data, run):
                         gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
                 elif previous["status"] in ("pending", "finishing"):
                     require(ops.state["intent"] is not None, UNKNOWN)
+                    if previous["status"] == "finishing" and not emergency:
+                        # Входные SHA описывают свежий PR, намерение — исходный запуск.
+                        intent.update(sha=previous["head"], base_sha=previous["base"])
                 elif not emergency and previous["head"] == data["sha"] and previous.get("retired"):
                     raise Failure("Обновите ветку PR перед новым ревью.")
                 elif not emergency and previous["head"] == data["sha"] and previous["base"] == data["base_sha"]:
@@ -205,7 +208,7 @@ def guarded_write(api, command, data, run):
         if command == "commit":
             data = {k: data[k] for k in ("tree", "message", "cleared")}
         if command in ("review", "merge", "request-review", "pr", "issue-resolve-thread"):
-            require(intent["parent"] == data["sha"], STALE)
+            require(intent["parent"] == intent["sha"], STALE)
         def before_write():
             fresh = read_view(attempt["issue"])
             admitted(fresh, ops.state)
@@ -240,12 +243,17 @@ def guarded_write(api, command, data, run):
                     review_recovery.finish_failure(api, data, row, journal, ops, view, ROOT, before_write)
                     ops.confirm(failed_review=row["review_id"])
                     return {"pr": row["pr"], "status": "failure", "recovered": True}
-                require(row and row["status"] in ("pending", "finishing") and row["head"] == data["sha"]
-                        and row["base"] == data["base_sha"] and row["event"] == data["event"]
+                require(row and row["status"] in ("pending", "finishing") and row["head"] == intent["sha"]
+                        and row["base"] == intent["base_sha"] and row["event"] == data["event"]
                         and row["attempt"] == intent["review_attempt"]
                         and data.get("independent") is True, UNKNOWN)
+                changed = (row["head"], row["base"]) != (data["sha"], data["base_sha"])
+                require(not changed or row["status"] == "finishing", UNKNOWN)
+                pr = gh_pr.pull(api, data)
+                require(pr["base"]["sha"] == data["base_sha"] and pr["head"]["ref"] == branch
+                        and pr["id"] == pull["pr"]["id"], STALE)
                 api.before_write = before_write
-                gh_review.recover(api, journal, row, gh_pr.pull(api, data), workspace=True)
+                gh_review.recover(api, journal, row, pr, workspace=True)
                 recovered = journal.latest(row["pr"])
                 require(recovered["status"] in ("success", "failure"), UNKNOWN)
                 ops.confirm()
@@ -348,7 +356,8 @@ def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=No
         if published != head:
             gh_history.record(api, branch, head, issue=issue)
     else:
-        require(pr and head == remote == row["sha"] == row["parent"]
+        require(pr and head == row["sha"] == row["parent"]
+                and (command == "review" or head == remote)
                 and row.get("pr", pr["number"]) == pr["number"]
                 and (command == "review" or row.get("base_sha", pr["base"]["sha"]) == pr["base"]["sha"]), UNKNOWN)
         if command == "pr":
@@ -365,6 +374,10 @@ def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=No
             require(latest and latest["attempt"] == row["review_attempt"]
                     and latest["event"] == row["event"] and latest["head"] == head
                     and latest["base"] == row["base_sha"], UNKNOWN)
+            if latest["status"] == "finishing":
+                require(remote == pr["head"]["sha"] and ops.pull_number() == pr["number"], UNKNOWN)
+                return "recover-review"
+            require(head == remote, UNKNOWN)
             if (latest["status"] == "failure" and "review_id" in latest
                     and (latest["event"] == "REQUEST_CHANGES" or latest.get("retired"))):
                 import review_recovery
@@ -379,7 +392,7 @@ def recover_effect(api, ops, view, head, remote, pr, journal, *, current_base=No
                 # Прерывание между сохранением intent и разрешением первого POST.
                 ops.save(intent=None)
                 return "independent-review"
-            if latest["status"] in ("pending", "finishing"):
+            if latest["status"] == "pending":
                 return "recover-review"
             require(latest["status"] in ("success", "failure", "rejected"), UNKNOWN)
             if "review_id" in latest:
@@ -439,8 +452,12 @@ def ci_step(api, data, checks):
 
 
 def check_old_snapshot(api, ops, pr, base, journal, remote):
-    """Старый снимок допустим только на пути к исправлению замечаний."""
+    """Старый снимок допустим для завершения проверки и исправления замечаний."""
     row = journal.latest(pr["number"])
+    if row and row["status"] == "finishing":
+        require(ops.state["intent"] and ops.state["intent"]["expected"]["command"] == "review"
+                and row["base"] == pr["base"]["sha"], UNKNOWN)
+        return  # recover_effect сверит исходные SHA, попытку и намерение.
     require(row and row["pr"] == pr["number"] and row["head"] == remote
             and row["base"] == pr["base"]["sha"] and row["status"] == "failure"
             and (row["event"] == "REQUEST_CHANGES" or row.get("retired")) and "review_id" in row, UNKNOWN)
