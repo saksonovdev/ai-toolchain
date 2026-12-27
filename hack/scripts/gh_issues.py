@@ -40,9 +40,14 @@ ISSUE_OBJECTS = ("код", "тест", "пример", "главу", "требо
 PRIVATE_OR_OPERATIONAL = re.compile(
     r"оператор|администратор|рабоч(?:ее|его|ем) мест|машин|ноутбук|компьютер|локальн|"
     r"каталог|папк|окружени|сесси|сеанс|worktree|workspace|session|localhost|"
-    r"\b(?:запус|прогон|перенес|перенос|настро|установ|выполн|проверь|"
+    r"запус|загруз|перезагр|перезап|пересоб|переключ|скопир|отправ|"
+    r"\b(?:прогон|перенес|перенос|настро|установ|выполн|проверь|"
     r"проверить|разов|попроб|возможн|неясн|уточнить позже|todo|tbd|run|setup|install)|"
     r"\b(?:ses|sid)[ -]|[a-z0-9]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-|\d{5,}", re.I)
+# Поручение может быть частью фразы о дефекте и содержать глагол с приставкой.
+DIRECT_REQUEST = re.compile(
+    r"\b(?:[а-яё]+(?:ите|йте|ьте|[аиыеуяо]ть(?:ся)?)|нужно|надо|следует|просьба|пожалуйста|"
+    r"сделай|открой|удали|добавь|исправь|обнови|включи|выключи|сверь|повтори)\b", re.I)
 
 
 def proposal(data):
@@ -56,6 +61,7 @@ def proposal(data):
         require(isinstance(value, str) and value == value.strip()
                 and re.fullmatch(r"[А-Яа-яЁёA-Za-z0-9 ,«»()-]{5,240}", value)
                 and not PRIVATE_OR_OPERATIONAL.search(value)
+                and not DIRECT_REQUEST.search(value)
                 and len(re.findall(r"\b[А-Яа-яЁё]{2,}\b", value)) >= (1 if key == "subject" else 3),
                 error)
     require(data["problem"].casefold() != data["acceptance"].casefold()
