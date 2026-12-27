@@ -291,6 +291,13 @@ class Reconciliation(unittest.TestCase):
         actions.assert_called_with("События CI", "GET",
                                    f"/repos/example/work/actions/runs?head_sha={HEAD}&per_page=100", None)
         for job, workflow in zip(jobs, workflows):
+            tests = dict(job, id=job["id"] + 100, name="tests")
+            checks.return_value.append(tests)
+            with patch.dict(tests, status="in_progress", conclusion=None):
+                self.assertEqual(self.review_step(), "waiting-ci")
+            with patch.dict(tests, conclusion="failure"):
+                self.assertEqual(self.review_step(), "fix-ci")
+            checks.return_value.pop()
             with patch.dict(job, status="in_progress", conclusion=None):
                 self.assertEqual(self.review_step(), "waiting-ci")
             with patch.dict(job, conclusion="failure"), patch.dict(workflow, conclusion="failure"):
