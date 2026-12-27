@@ -1,0 +1,83 @@
+<svg viewBox="0 0 666 604" role="img" aria-labelledby="illustration-title" xmlns="http://www.w3.org/2000/svg">
+<title id="illustration-title">Слои autodev: сценарии этапов связаны с инструментами через порты</title>
+<defs>
+ <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse">
+  <path d="M0 0 48 24M48 0 0 24" fill="none" stroke="#64725f" stroke-opacity=".14" stroke-width=".75"/>
+  <circle cx="24" cy="12" r="1" fill="#404e3d" fill-opacity=".29"/>
+ </pattern>
+ <pattern id="lines" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0V4" stroke="#19201b" stroke-width="1"/></pattern>
+ <pattern id="pins" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0 0V8" stroke="#adb4aa" stroke-width="1.7"/></pattern>
+ <pattern id="punch" width="11" height="11" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="1.15" fill="#141b16"/></pattern>
+ <radialGradient id="fade"><stop offset=".54" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+ <mask id="vignette"><ellipse cx="327" cy="306" rx="341" ry="304" fill="url(#fade)"/></mask>
+ <g id="plus" stroke="#555f56" stroke-width="1.3"><path d="M-5 0H5M0-5V5"/></g>
+ <path id="face" d="M-201 -7-15-100Q0-107 15-100L201-7Q215 0 201 7L15 100Q0 107-15 100L-201 7Q-215 0-201-7Z"/>
+ <path id="left" d="M-208 0V28Q-208 32-201 35L-15 128Q-8 131.5 0 131.5V103.5Q-8 103.5-15 100L-201 7Q-208 4-208 0Z"/>
+ <path id="right" d="M208 0V28Q208 32 201 35L15 128Q8 131.5 0 131.5V103.5Q8 103.5 15 100L201 7Q208 4 208 0Z"/>
+ <g id="bolt"><ellipse rx="5.3" ry="2.8" fill="#f3f5ef"/><path d="M-3.5 -1.6 3.5 1.6"/></g>
+ <g id="port"><rect x="-16" y="-6" width="32" height="12" rx="2.5" fill="#171d18"/><path d="M-10 2H10" stroke="#d4ebbb"/></g>
+ <g id="plug"><rect x="-15" y="-11" width="30" height="23" rx="4" fill="#1c221d"/><path d="M-10 -6H10V6H-10Z" fill="#a2ae9c"/><path d="M-5 -3H5M-5 2H2" stroke="#19201b" stroke-width="2"/></g>
+ <g id="slot"><rect width="72" height="34" rx="5" fill="#ffffff"/><rect x="7" y="7" width="58" height="20" rx="2" fill="#202820"/><path d="M14 13H58M14 21H58" stroke="#bbf55a" stroke-dasharray="3 5" stroke-width="4"/></g>
+</defs>
+<g mask="url(#vignette)"><path d="M0 0H666V604H0Z" fill="url(#grid)"/></g>
+<g fill="none" stroke="#19201b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+ <use href="#plus" x="83" y="122"/><use href="#plus" x="569" y="162"/><use href="#plus" x="548" y="478"/><use href="#plus" x="174" y="516"/><use href="#plus" x="327" y="16"/>
+ <path stroke-width="1.05" stroke-dasharray="4 5" d="M327 23V553M119 154V436M535 154V436M220 207V485M433 207V485"/>
+ <g transform="translate(327 432)">
+  <use href="#face" y="40" fill="#263220" opacity=".1" stroke="none"/>
+  <use href="#left" fill="#303833"/><use href="#right" fill="#111813"/>
+  <use href="#left" fill="url(#pins)" stroke="none"/>
+  <use href="#face" fill="#343d35"/>
+  <use href="#face" transform="scale(.915)" stroke="#a8b5a8" stroke-width="1"/>
+  <g transform="matrix(.92 .46 -.92 .46 0 0)" stroke-width="2">
+   <rect x="-92" y="-92" width="184" height="184" rx="7" stroke="#677569" fill="#222b24"/>
+   <path d="M-22-70H-75V-32M22-70H75V-32M-65 44V70H-35M65 44V70H35M-43-48V-34L-25-16V40M43-48V-34L25-16V40M-58 61H-43L-14 32V-15M58 61H43L14 32V-15" stroke="#a8ba9d"/>
+   <rect x="-33" y="-29" width="66" height="66" rx="5" fill="#b9f455"/>
+   <use href="#plug" x="-66" y="38"/><use href="#plug" x="66" y="38"/><use href="#plug" x="-72" y="-62"/><use href="#plug" x="72" y="-62"/>
+  </g>
+  <g transform="translate(39 98) skewY(-26.565)" stroke="none">
+   <g fill="#c1fa5e"><circle r="3.1"/><circle cx="11" r="3.1"/><circle cx="22" r="3.1"/></g>
+   <path d="M59 0h91" stroke="#a6b0a7" stroke-width="11" stroke-dasharray="2 5"/>
+  </g>
+ </g>
+ <path d="M164 308V426M490 308V426M327 377V500M248 324V470M406 324V470" stroke-width="1.15" stroke-dasharray="4 5"/>
+ <g transform="translate(327 291)">
+  <use href="#left" fill="#e1e4dc"/><use href="#right" fill="#fbfcf7"/>
+  <use href="#left" fill="url(#lines)" stroke="none"/>
+  <use href="#face" fill="#fdfef9"/>
+  <g transform="matrix(.92 .46 -.92 .46 0 0)">
+   <rect x="-94" y="-94" width="188" height="188" rx="7" fill="#edeFE8"/>
+   <path d="M-82-80H82M-82 80H82" stroke-width="1.15"/>
+   <use href="#slot" x="-82" y="-63"/><use href="#slot" x="-82" y="-17"/><use href="#slot" x="-82" y="29"/>
+   <use href="#slot" x="10" y="-63"/><use href="#slot" x="10" y="-17"/><use href="#slot" x="10" y="29"/>
+  </g>
+  <use href="#bolt" x="-181"/><use href="#bolt" x="181"/><use href="#bolt" y="90"/>
+  <g transform="translate(47 94) skewY(-26.565)">
+   <use href="#port"/><use href="#port" x="48"/><use href="#port" x="96"/>
+  </g>
+ </g>
+ <path d="M164 160V291M490 160V291M327 236V381M248 210V330M406 210V330" stroke-width="1.15" stroke-dasharray="4 5"/>
+ <g transform="translate(327 150)">
+  <use href="#left" fill="#afe24a"/><use href="#right" fill="#99c33c"/>
+  <use href="#right" fill="url(#lines)" stroke="none"/>
+  <use href="#face" fill="#c2f867"/>
+  <use href="#face" transform="scale(.912)" stroke-width="1" stroke="#698d29"/>
+  <path d="M-179 24-17 105M-179 30-17 111M-179 36-17 117" stroke-width="1"/>
+  <g transform="matrix(1 .5 -1 .5 0 0)">
+   <path d="M-88 -77h28m-28 0v28M60 77h28V49" stroke-width="2.2"/>
+   <path d="M64-84h21v52H64zM-85 32h21v52H-85z" fill="url(#punch)" stroke="none"/>
+   <g transform="translate(-3 0)" stroke="#141b15" stroke-width="11">
+    <path d="M-34-49V50M-34 34V23Q-34 2-9 2H16Q48 2 48-30V-48"/>
+    <g fill="#c2f867"><circle cx="-34" cy="-49" r="17"/><circle cx="-34" cy="50" r="17"/><circle cx="48" cy="-48" r="17"/></g>
+   </g>
+  </g>
+ </g>
+ <g stroke-width="1.3">
+  <path d="M438 121 505 72H624M209 303 131 258H30M470 430 552 392H649"/>
+  <g fill="#182119"><circle cx="438" cy="121" r="3.2"/><circle cx="209" cy="303" r="3.2"/><circle cx="470" cy="430" r="3.3" fill="#c2f867"/></g>
+ </g>
+</g>
+<g font-family="ui-monospace,Menlo,monospace" font-size="16" letter-spacing=".3" fill="#283129">
+ <text x="506" y="61">Срезы SDLC</text><text x="31" y="247">Порты</text><text x="532" y="381">Инструменты</text>
+</g>
+</svg>
