@@ -184,6 +184,10 @@ class IssueTests(unittest.TestCase):
         return json.loads(output.getvalue())
 
     def test_creation_only_from_chat_after_local_steps_are_separated(self):
+        for field in ("problem", "subject", "acceptance"):
+            for step in ("перезапустите сервис после правки", "перезапусти сервис",
+                         "прочитайте отчёт", "нужно очистить кеш", "сверь результат"):
+                self.reject_proposal({field: self.proposal[field] + ", " + step})
         mixed = dict(self.proposal, local="Запустить проверку на машине")
         with self.assertRaises(Failure):
             self.preview(mixed)
