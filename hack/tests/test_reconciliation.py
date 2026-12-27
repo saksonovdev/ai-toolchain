@@ -712,6 +712,78 @@ class Reconciliation(unittest.TestCase):
             self.assertIsNone(ops.state["intent"])
             self.assertEqual(ops.state["done"][-1]["expected"]["command"], "review")
 
+    def moved_pull(self, *, head=HEAD, base=BASE):
+        payload = self.review_setup()
+        self.refused_completion(payload)
+        rc.remote_head.return_value = head
+        self.api.main_sha = base
+        self.api.pr["head"]["sha"] = head
+        self.api.pr["base"]["sha"] = base
+        self.view["pulls"][0].update(sha=head, base_sha=base)
+        self.view["snapshot"] = "e" * 64
+        return dict(payload, sha=head, base_sha=base, snapshot=self.view["snapshot"])
+
+    def check_moved_pull(self, payload):
+        self.assertEqual(self.review_step(payload["base_sha"]), "recover-review")
+        with rc.directory(self.target):
+            stale = dict(payload, sha=HEAD, base_sha=BASE)
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", stale, rc.gh_pr.run)
+            self.assertEqual(len(self.api.writes), 2)
+            result = rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(result, {"pr": 3, "status": "failure", "recovered": True})
+        self.assertEqual(self.api.writes[2:], [("PATCH", "/repos/example/work/check-runs/100")])
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 1))
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+            self.assertEqual((ops.last("review")["sha"], ops.last("review")["base_sha"]), (HEAD, BASE))
+
+    def test_finishing_after_pull_base_changed(self):
+        self.check_moved_pull(self.moved_pull(base=TIP))
+
+    def test_finishing_after_pull_head_changed(self):
+        self.check_moved_pull(self.moved_pull(head=TIP))
+
+    def test_finishing_when_pull_still_shows_old_base(self):
+        payload = self.moved_pull()
+        self.api.main_sha = TIP
+        self.assertEqual(self.review_step(TIP), "recover-review")
+        with rc.directory(self.target):
+            result = rc.guarded_write(self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(result["status"], "failure")
+        self.assertEqual(self.api.writes[2:], [("PATCH", "/repos/example/work/check-runs/100")])
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+
+    def test_moved_pull_requires_original_attempt(self):
+        payload = self.moved_pull(base=TIP)
+        with self.operations(), rc.gh_review.locked(self.api) as journal:
+            journal.save(dict(journal.latest(3), attempt="f" * 32))
+        self.assertRaises(rc.Failure, self.review_step, TIP)
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.writes), 2)
+
+    def test_moved_pull_requires_admission_before_patch(self):
+        payload = self.moved_pull(head=TIP)
+        paused = deepcopy(self.view)
+        paused["admission"]["paused"] = True
+        rc.read_view.side_effect = [self.view, paused]
+        with rc.directory(self.target):
+            self.assertRaisesRegex(rc.Failure, "допуск", rc.guarded_write,
+                                   self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertEqual(self.review_step(), "recover-review")
+
+    def test_moved_pull_never_retries_pending_patch(self):
+        payload = self.moved_pull(head=TIP)
+        with self.operations(), rc.gh_review.locked(self.api) as journal:
+            journal.save(dict(journal.latest(3), status="pending"))
+        self.assertRaises(rc.Failure, self.review_step)
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+        self.assertEqual(len(self.api.writes), 2)
+
     def test_finishing_without_intent_never_publishes_twice(self):
         payload = self.review_setup()
         self.refused_completion(payload)
