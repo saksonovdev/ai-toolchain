@@ -77,6 +77,13 @@ tasks:
     cmds:
       - sh hack/scripts/gh-cli.sh issue
 
+  issue:preview:
+    desc: Проверить предложение и показать текст issue без обращения к GitHub
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh preview-issue
+
   issue:create:
     desc: Создать задачу GitHub по поручению владельца
     interactive: true

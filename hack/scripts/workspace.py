@@ -287,7 +287,9 @@ def tick(client, state, sha, save=lambda: None):
 
     if state.get("last_main") != sha:
         send("PlanAgent", "Сверь OpenSpec, открытые и закрытые issues и PR. Предложи "
-               "недостающие задачи v0.1.0 и v0.2.0 без дублей для " + sha + READ_ONLY)
+               "недостающие задачи v0.1.0 и v0.2.0 без дублей для " + sha +
+               ". Отбери самостоятельные изменения по AGENTS.md и покажи только "
+               "прошедшие task gh:issue:preview предложения." + READ_ONLY)
         send("ReleaseAgent", "Оцени выпуск по AGENTS.md: SHA, CI, SemVer, эффект для "
                "читателей, очередь, PR и рекомендация для " + sha + READ_ONLY)
         state["last_main"] = sha
