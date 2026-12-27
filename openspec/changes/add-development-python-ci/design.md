@@ -3,7 +3,9 @@
 ## Decisions
 
 На Linux часть тестов пропускается из-за ACL Darwin и macOS SDK.
-Используем GitHub-hosted macOS с фиксированными версиями Python и Task.
+Используем GitHub-hosted macOS 15 на Intel с фиксированными версиями
+Python и Task. В пуле arm64 GitHub отменил задание до старта из-за
+нехватки машин. Пул Intel сохраняет проверки ACL Darwin и macOS SDK.
 Действия закрепляем по SHA, архив Task проверяем по SHA-256. Коду PR
 доступна копия без сохранённых учётных данных. Внешние записи имитируем.
 

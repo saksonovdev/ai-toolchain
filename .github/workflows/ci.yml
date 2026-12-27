@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   tests:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       # actions/checkout v4.2.2
@@ -27,9 +27,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           xcrun --show-sdk-path
-          test "$(uname -m)" = arm64
-          curl -fsSL -o task.tar.gz https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_arm64.tar.gz
-          echo 'd6629cdfda5a490e4290e8cba9641c12fe50c7a821689462fc76a1b83ade4c82  task.tar.gz' | shasum -a 256 -c -
+          test "$(uname -m)" = x86_64
+          curl -fsSL -o task.tar.gz https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_amd64.tar.gz
+          echo 'c52b69cddb55a495197a70926ec39c115fbeda60c018fafa50f14f931bab7088  task.tar.gz' | shasum -a 256 -c -
           mkdir bin
           tar -xzf task.tar.gz -C bin task
           echo "$PWD/bin" >> "$GITHUB_PATH"
