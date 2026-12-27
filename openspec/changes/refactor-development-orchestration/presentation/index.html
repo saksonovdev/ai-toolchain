@@ -521,8 +521,8 @@ article mark{background:#e7f8a9;color:inherit}
  <div><div class="glossary"><div><b>autodev-cli</b><span>Назначает работу и сверяет переходы. Не пишет от имени ревьюера.</span></div><div><b>gh-cli</b><span>Проверяет права и ведёт журнал операций. Правила одинаковы для прямого вызова и контроллера.</span></div><div><b>tg-cli</b><span>Проверяет конкретную пару бот–канал. Режим write не отправляет анонс.</span></div></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Общая библиотека не выбирает роль и не решает, повторять ли запись. В hack/scripts/ остаются небольшие скрипты.</span></div><div class="notes"><a class="more" href="#cli">Интерфейсы и карта команд <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Целевая структура · один репозиторий</span></div></div></section><section class="slide " id="s7" aria-roledescription="слайд" aria-label="7 из 19. Одно дерево задачи, отдельные контексты" hidden><div class="slidebody"><div class="eyebrow">07 / Работа агентов</div><h2>Одно дерево задачи, отдельные контексты</h2><div class="ownership"><div><span class="mono">ai-toolchain/</span><b>Чистая main</b><p>Доверенные правила, CLI, зависимости и реестр выдач.</p></div>
  <div class="transfer"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span>поручение</span></div>
  <div><span class="mono">ai-toolchain.worktrees/ai-N/</span><b>Задача N · ветка ai/N</b><p>Свой индекс, изменения и журналы. Проверка кандидата без рабочих ключей.</p></div></div><div class="roleline"><div><b>PlanAgent</b><span>Критерии и зависимости</span></div><div><b>DevAgent</b><span>Дерево и проверки</span></div><div><b>CodeReviewAgent</b><span>Независимый вердикт</span></div><div><b>ReleaseAgent</b><span>Оценка выпуска по SHA</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>При перезапуске сохраняем прежнее дерево. Записка объясняет, где искать доказательства, но не передаёт право записи.</span></div><div class="notes"><a class="more" href="#adr--кто-передаёт-работу">Контракт передачи <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Рабочий диалог автора не передаётся ревьюеру</span></div></div></section><section class="slide dark" id="s8" aria-roledescription="слайд" aria-label="8 из 19. Каждый такт начинается со сверки" hidden><div class="slidebody"><div class="eyebrow">08 / Контроллер</div><h2>Каждый такт начинается со сверки</h2><div class="split tick"><div class="bigfact"><b>15<span> мин</span></b><span>период таймера</span><p>После сна — одна сверка накопленных обязательств. Пропущенные выдачи не воспроизводятся.</p></div>
- <div class="rows compact"><div class="row"><span class="rnum">01</span><strong>Доверие</strong><span>Проверить основную копию до запуска кода.</span></div><div class="row"><span class="rnum">02</span><strong>Наблюдение</strong><span>Сверить запреты, эффекты и сроки всех ролей.</span></div><div class="row"><span class="rnum">03</span><strong>Выбор</strong><span>Сначала восстановление и завершение, затем новая работа.</span></div><div class="row"><span class="rnum">04</span><strong>Передача</strong><span>Закрепить выдачу и бюджет до запуска агента.</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Пока разработчик занят, контроллер продолжает наблюдение. Отдельная сессия или таймаут не заменяют доказательство прогресса.</span></div><div class="notes"><a class="more" href="#adr--как-проходит-один-такт">Алгоритм Scheduler <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Один писатель на ресурс</span></div></div></section><section class="slide " id="s9" aria-roledescription="слайд" aria-label="9 из 19. Что должно пережить смену сессии" hidden><div class="slidebody"><div class="eyebrow">09 / Состояние</div><h2>Что должно пережить смену сессии</h2><div class="rows states"><div class="row"><span class="rnum">01</span><strong>Task</strong><span>Какой результат нужен? Стабильный ID работы, версия требований и решение о допуске.</span></div><div class="row"><span class="rnum">02</span><strong>Attempt</strong><span>Кому выдана задача? Исходная база, worktree, бюджет и версия профиля.</span></div><div class="row"><span class="rnum">03</span><strong>Agent</strong><span>Кто может писать? Роль, сессия, поколение и последняя контрольная точка.</span></div><div class="row"><span class="rnum">04</span><strong>Operation</strong><span>Что мог принять сервис? Ключ, стадия, ожидаемый эффект и подтверждение.</span></div><div class="row"><span class="rnum">05</span><strong>Scheduler</strong><span>Что пора проверить? Расписание, такт, причина ожидания и следующий срок.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Для каждой незавершённой работы известны ответственный, последний результат, следующий шаг и срок проверки.</span></div><div class="notes"><a class="more" href="#protocol--переходы">Таблицы переходов <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">История хранится вне чата</span></div></div></section><section class="slide " id="s10" aria-roledescription="слайд" aria-label="10 из 19. Граница, после которой нельзя повторять" hidden><div class="slidebody"><div class="eyebrow">10 / Восстановление</div><h2>Граница, после которой нельзя повторять</h2><p class="intro">Ключ операции сохраняется до отправки. Возможность отправки и подтверждённый результат — два разных факта.</p><div class="boundary"><div><small>01 / Намерение</small><b>prepared</b><p>Проверить права и квоту. Отказ до отправки можно доказать.</p></div><div><small>02 / Граница</small><b>exposed</b><p>Записать стадию на диск до вызова транспорта.</p></div><div><small>03 / Сверка</small><b>confirmed<span> / </span>uncertain</b><p>Найти точный эффект либо сохранить неизвестность и срок.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После потери ответа читаем исходный объект по тому же ключу. Пустой поиск, перезапуск и смена профиля не разрешают новую запись.</span></div><div class="notes"><a class="more" href="#protocol--operation">Все исходы операции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Однозначный отказ без эффекта фиксируется отдельно</span></div></div></section><section class="slide " id="s11" aria-roledescription="слайд" aria-label="11 из 19. HTTP 403: когда можно снова читать?" hidden><div class="slidebody"><div class="eyebrow">11 / Бюджет GitHub</div><h2>HTTP 403: когда можно снова читать?</h2><p class="intro">Срок ограничения общий для клиентов одной квоты. Обычный отказ в правах нельзя маскировать ожиданием.</p><div class="timeline"><div><b>10:00</b><i></i><strong>Лимит исчерпан</strong><p>Остаток 0. Сброс квоты назначен на 10:35.</p></div><div><b>10:15</b><i></i><strong>Такт таймера</strong><p>Срок ещё действует. Запрос не отправляется.</p></div><div><b>10:30</b><i></i><strong>Проверка CI</strong><p>Нет раннего чтения даже после перезапуска.</p></div><div><b>10:35</b><i></i><strong>Одна проба</strong><p>Из двух клиентов только один проверяет доступность.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Учитываем самый поздний из применимых сроков. Резерв запроса не разрешает запись. Локальный разбор просрочки идёт независимо от сети.</span></div><div class="notes"><a class="more" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Пример в UTC · ближайший такт после сброса — 10:45</span></div></div></section><section class="slide dark" id="s12" aria-roledescription="слайд" aria-label="12 из 19. Один вердикт, три внешних действия" hidden><div class="slidebody"><div class="eyebrow">12 / Независимое ревью</div><h2>Один вердикт, три внешних действия</h2><div class="reviewline"><div><span>Создать проверку</span><b>POST check</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Опубликовать отзыв</span><b>POST review</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Зафиксировать итог</span><b>PATCH check</b></div></div><div class="rows verdict"><div class="row"><span class="rnum">01</span><strong>Отзыв не отправлен</strong><span>Если неотправка доказана и соблюдены остальные условия, возможен только обоснованный отрицательный итог.</span></div><div class="row"><span class="rnum">02</span><strong>Ответ потерян</strong><span>Сверить конкретную публикацию. До подтверждения нельзя повторить отзыв или завершить проверку.</span></div><div class="row"><span class="rnum">03</span><strong>База сменилась</strong><span>Сохранить прежний исход. Дождаться актуальной базы, проверить пару вершин и дерево, провести новое ревью.</span></div></div><div class="notes"><a class="more" href="#protocol--как-закончить-прерванное-ревью">Протокол ревью <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Прежнее одобрение не разрешает новое слияние</span></div></div></section><section class="slide " id="s13" aria-roledescription="слайд" aria-label="13 из 19. До кода — критерий и проверка отказа" hidden><div class="slidebody"><div class="eyebrow">13 / Качество</div><h2>До кода — критерий и проверка отказа</h2><div class="rows "><div class="row"><span class="rnum">01</span><strong>Проект</strong><span>Зафиксировать условия перехода и инвариант. Показать, что при неизвестном условии запись невозможна.</span></div><div class="row"><span class="rnum">02</span><strong>Компонентный тест</strong><span>Проверить наблюдаемый эффект и восстановление. Для исправления — один и тот же тест до и после.</span></div><div class="row"><span class="rnum">03</span><strong>Task и prek</strong><span>Task запускает проверки. Хук проверяет индекс, Gitleaks и применимые линтеры. Изменённое дерево блокирует коммит.</span></div><div class="row"><span class="rnum">04</span><strong>Ревью и CI</strong><span>Проверить точную версию кандидата на актуальной базе. Удалять только настоящие дубли. Сверить Guide, README и Landing.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>На базовой версии CI проверяет README и Markdown. Компонентные тесты в Actions — отдельная задача №37.</span></div><div class="notes"><a class="more" href="#iteration--как-доказать-корректность-по-построению">Инварианты I-A — I-G <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Для прав, повторов и гонок — перебор трасс</span></div></div></section><section class="slide " id="s14" aria-roledescription="слайд" aria-label="14 из 19. Один MR на все маршруты autodev" hidden><div class="slidebody"><div class="eyebrow">14 / Интеграция</div><h2>Один MR на все маршруты autodev</h2><p class="intro">Резерв берём до открытия запроса на слияние. Резерв охватывает черновики, но не MR людей и агентов вне autodev.</p><ol class="flow"><li ><span class="mono">01</span><b>Резерв</b><span>Сверить свои MR и выдачи.</span></li><li ><span class="mono">02</span><b>Ревью + CI</b><span>Проверить кандидата и обе вершины.</span></li><li class="accent"><span class="mono">03</span><b>Merge</b><span>Сверить итоговое дерево, CI и оценку SHA.</span></li><li ><span class="mono">04</span><b>Локальный CD</b><span>Проверить сборку и активную версию.</span></li><li ><span class="mono">05</span><b>Git Cleanup</b><span>Сверить архив и чистоту дерева. Освободить место.</span></li></ol><div class="bracket"><span>Место занято до подтверждённой очистки</span></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После rebase SHA может измениться, дерево — нет. Поставка сайта и инструментов не публикует тег, выпуск или анонс.</span></div><div class="notes"><a class="more" href="#iteration--от-открытия-mr-до-освобождения-места">Условия интеграции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Очистка — после отдельной приёмки</span></div></div></section><section class="slide " id="s15" aria-roledescription="слайд" aria-label="15 из 19. Работа продолжается и без Scheduler" hidden><div class="slidebody"><div class="eyebrow">15 / Внешняя работа</div><h2>Работа продолжается и без Scheduler</h2><div class="rows limits"><div class="row"><span class="rnum">01</span><strong>Отдельная сессия</strong><span>Человек или агент вне выдачи работает в своём дереве со своими правами. Очередь и её резерв не нужны.</span></div><div class="row"><span class="rnum">02</span><strong>Совпала задача</strong><span>Autodev уступает спорный шаг и сверяет результат. Другие наблюдения продолжаются. Само совпадение файлов не доказывает конфликт.</span></div><div class="row"><span class="rnum">03</span><strong>Ремонт контроллера</strong><span>Внешний MR проходит независимое ревью и CI без Scheduler. Исходная выдача и её журнал сохраняются.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После внешнего слияния autodev проверяет новую базу, пересобирает кандидата и повторяет ревью и CI. Защита main общая.</span></div><div class="notes"><a class="more" href="#design--d0a-внешняя-работа">Граница управления <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">U9 · U10 · U11 · U12</span></div></div></section><section class="slide " id="s16" aria-roledescription="слайд" aria-label="16 из 19. Что взяли из десяти проектов" hidden><div class="slidebody"><div class="eyebrow">16 / Исследование</div><h2>Что взяли из десяти проектов</h2><div class="comparisons"><div><a class="" href="#symphony">Symphony<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Отличать простой от вопроса</span><a class="case" href="#case-S2">S2</a></div><div><a class="" href="#agent-orchestrator">Agent Orchestrator<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Разделять доставку и результат</span><a class="case" href="#case-S3">S3</a></div><div><a class="" href="#ovenspring">Oven Spring<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Ограничивать раунды исправлений</span><a class="case" href="#case-R3">R3</a></div><div><a class="" href="#orca">Orca<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Подтверждать остановку писателя</span><a class="case" href="#case-S4">S4</a></div><div><a class="" href="#gastown">Gas Town<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Замечать пропущенный такт</span><a class="case" href="#case-S5">S5</a></div><div><a class="" href="#bb">bb<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сверять цепочку входных данных</span><a class="case" href="#case-S6">S6</a></div><div><a class="" href="#oh-my-opencode-slim">oh-my-opencode-slim<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Изолировать контексты ролей</span><a class="case" href="#case-U1">U1</a></div><div><a class="" href="#coral">Coral<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Связывать отзыв с версией</span><a class="case" href="#case-R2">R2</a></div><div><a class="" href="#paperclip">Paperclip<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Закреплять задачу до доставки</span><a class="case" href="#case-P1">P1</a></div><div><a class="" href="#harnsy">harnsy<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сохранять результат до ответа</span><a class="case" href="#case-S3">S3</a></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Изучили код, тесты и документацию десяти проектов. Каждый механизм проверяем на сценариях ai-toolchain.</span></div><div class="notes"><a class="more" href="#adr--из-каких-примеров-взяты-механизмы">Механизмы → OpenSpec → испытания <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Название открывает разбор, код — испытание</span></div></div></section><section class="slide " id="s17" aria-roledescription="слайд" aria-label="17 из 19. Что проверено и что ещё предстоит" hidden><div class="slidebody"><div class="eyebrow">17 / Проверяемость</div><h2>Что проверено и что ещё предстоит</h2><div class="proof"><div><h3>Выполнено на снимках</h3><div><b>303</b><span>существующих Python-теста прошли</span></div><div><b>19</b><span>парных опытов на 16 исправлениях</span></div><div><b>10</b><span>трасс прерванного ревью воспроизведены</span></div></div>
- <div><h3>План приёмки OpenSpec</h3><div><b>7</b><span>спецификаций с 39 требованиями</span></div><div><b>122</b><span>сценария с наблюдаемым результатом</span></div><div><b>55</b><span>испытаний для 56 задач реализации</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Две ограниченные модели дали 27 контрпримеров при ослаблении условий. Это не заменяет проверку работающего контроллера и реальных блокировок.</span></div><div class="notes"><a class="more" href="#tests">Программа испытаний <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">На основе версии 540da9d</span></div></div></section><section class="slide " id="s18" aria-roledescription="слайд" aria-label="18 из 19. Каждая ступень — проверяемая поставка" hidden><div class="slidebody"><div class="eyebrow">18 / Внедрение</div><h2>Каждая ступень — проверяемая поставка</h2><div class="rows roadmap"><div class="row"><span class="rnum">A</span><strong>Исходная точка</strong><span>Сверить результат №40, журналы и актуальную main.</span></div><div class="row"><span class="rnum">B</span><strong>Квота GitHub</strong><span>Сохранить причину 403, согласовать срок между клиентами, убрать повторные чтения.</span></div><div class="row"><span class="rnum">M</span><strong>Выделение CLI</strong><span>Библиотека и тесты → tg-cli → gh-cli → autodev-cli → команды и миграция таймера.</span></div><div class="row"><span class="rnum">C</span><strong>Одна выдача</strong><span>Сравнить решения без записи. Затем проверить восстановление, один MR autodev, CD и очистку.</span></div><div class="row"><span class="rnum">D</span><strong>Два маршрута</strong><span>Отдельно принять параллельную подготовку независимых задач. Место MR общее для маршрутов autodev.</span></div><div class="row"><span class="rnum">E</span><strong>Допуск по цели</strong><span>Отдельно проверить подтверждение версии, предел расходов, отзыв и критерии результата.</span></div></div><div class="notes"><a class="more" href="#rollout--порядок-поставок">План, приёмка и откат <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Новые полномочия требуют отдельной приёмки</span></div></div></section><section class="slide dark" id="s19" aria-roledescription="слайд" aria-label="19 из 19. Первый шаг — сохранить срок после 403" hidden><div class="slidebody"><div class="eyebrow">19 / Решение для ревью</div><h2>Первый шаг — сохранить срок после 403</h2><p class="intro">Начать с B1 после завершения исходной выдачи. Критерий успеха: повторная проверка Apps до срока не делает публичного запроса.</p><div class="closing"><div><b>Граница внедрения</b><p>Один профиль ai-toolchain. Определяем порты существующих инструментов без новых адаптеров.</p></div><div><b>Что доказать до запуска</b><p>Остановку прежнего писателя, защиту актуальной базы и независимую сверку паузы таймера.</p></div><div><b>Проверка независимости</b><p>Провести внешний MR ремонта через обязательное ревью и CI при недоступном Scheduler.</p></div></div><div class="notes"><a class="more" href="#budget">Прочитать проект B1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#design">Полный RFC <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#adr">ADR-0004 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></div></section>
+ <div class="rows compact"><div class="row"><span class="rnum">01</span><strong>Доверие</strong><span>Проверить основную копию до запуска кода.</span></div><div class="row"><span class="rnum">02</span><strong>Наблюдение</strong><span>Сверить запреты, эффекты и сроки всех ролей.</span></div><div class="row"><span class="rnum">03</span><strong>Выбор</strong><span>Сначала восстановление и завершение, затем новая работа.</span></div><div class="row"><span class="rnum">04</span><strong>Передача</strong><span>Закрепить выдачу и бюджет до запуска агента.</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Пока разработчик занят, контроллер продолжает наблюдение. Отдельная сессия или таймаут не заменяют доказательство прогресса.</span></div><div class="notes"><a class="more" href="#adr--как-проходит-один-такт">Алгоритм Scheduler <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Один писатель на ресурс</span></div></div></section><section class="slide " id="s9" aria-roledescription="слайд" aria-label="9 из 19. Что должно пережить смену сессии" hidden><div class="slidebody"><div class="eyebrow">09 / Состояние</div><h2>Что должно пережить смену сессии</h2><div class="rows states"><div class="row"><span class="rnum">01</span><strong>Task</strong><span>Какой результат нужен? Стабильный ID работы, версия требований и решение о допуске.</span></div><div class="row"><span class="rnum">02</span><strong>Attempt</strong><span>Кому выдана задача? Исходная база, worktree, бюджет и версия профиля.</span></div><div class="row"><span class="rnum">03</span><strong>Agent</strong><span>Кто может писать? Роль, сессия, поколение и последняя контрольная точка.</span></div><div class="row"><span class="rnum">04</span><strong>Operation</strong><span>Что мог принять сервис? Ключ, стадия, ожидаемый эффект и подтверждение.</span></div><div class="row"><span class="rnum">05</span><strong>Scheduler</strong><span>Что пора проверить? Расписание, такт, причина ожидания и следующий срок.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Для каждой незавершённой работы известны ответственный, последний результат, следующий шаг и срок проверки.</span></div><div class="notes"><a class="more" href="#protocol--переходы">Таблицы переходов <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">История хранится вне чата</span></div></div></section><section class="slide " id="s10" aria-roledescription="слайд" aria-label="10 из 19. Граница, после которой нельзя повторять" hidden><div class="slidebody"><div class="eyebrow">10 / Восстановление</div><h2>Граница, после которой нельзя повторять</h2><p class="intro">Ключ операции сохраняется до отправки. Возможность отправки и подтверждённый результат — два разных факта.</p><div class="boundary"><div><small>01 / Намерение</small><b>prepared</b><p>Проверить права и квоту. Отказ до отправки можно доказать.</p></div><div><small>02 / Граница</small><b>exposed</b><p>Записать стадию на диск до вызова транспорта.</p></div><div><small>03 / Сверка</small><b>confirmed<span> / </span>uncertain</b><p>Найти точный эффект либо сохранить неизвестность и срок.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После потери ответа читаем исходный объект по тому же ключу. Пустой поиск, перезапуск и смена профиля не разрешают новую запись.</span></div><div class="notes"><a class="more" href="#protocol--operation">Все исходы операции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Однозначный отказ без эффекта фиксируется отдельно</span></div></div></section><section class="slide " id="s11" aria-roledescription="слайд" aria-label="11 из 19. HTTP 403: когда можно снова читать?" hidden><div class="slidebody"><div class="eyebrow">11 / Бюджет GitHub</div><h2>HTTP 403: когда можно снова читать?</h2><p class="intro">Срок ограничения общий для клиентов одной квоты. Обычный отказ в правах нельзя маскировать ожиданием.</p><div class="timeline"><div><b>10:00</b><i></i><strong>Лимит исчерпан</strong><p>Остаток 0. Сброс квоты назначен на 10:35.</p></div><div><b>10:15</b><i></i><strong>Такт таймера</strong><p>Срок ещё действует. Запрос не отправляется.</p></div><div><b>10:30</b><i></i><strong>Проверка CI</strong><p>Нет раннего чтения даже после перезапуска.</p></div><div><b>10:35</b><i></i><strong>Одна проба</strong><p>Из двух клиентов только один проверяет доступность.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Учитываем самый поздний из применимых сроков. Резерв запроса не разрешает запись. Локальный разбор просрочки идёт независимо от сети.</span></div><div class="notes"><a class="more" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Пример в UTC · ближайший такт после сброса — 10:45</span></div></div></section><section class="slide dark" id="s12" aria-roledescription="слайд" aria-label="12 из 19. Один вердикт, три внешних действия" hidden><div class="slidebody"><div class="eyebrow">12 / Независимое ревью</div><h2>Один вердикт, три внешних действия</h2><div class="reviewline"><div><span>Создать проверку</span><b>POST check</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Опубликовать отзыв</span><b>POST review</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Зафиксировать итог</span><b>PATCH check</b></div></div><div class="rows verdict"><div class="row"><span class="rnum">01</span><strong>Отзыв не отправлен</strong><span>Если неотправка доказана и соблюдены остальные условия, возможен только обоснованный отрицательный итог.</span></div><div class="row"><span class="rnum">02</span><strong>Ответ потерян</strong><span>Сверить конкретную публикацию. До подтверждения нельзя повторить отзыв или завершить проверку.</span></div><div class="row"><span class="rnum">03</span><strong>База сменилась</strong><span>Сохранить прежний исход. Дождаться актуальной базы, проверить пару вершин и дерево, провести новое ревью.</span></div></div><div class="notes"><a class="more" href="#protocol--как-закончить-прерванное-ревью">Протокол ревью <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Прежнее одобрение не разрешает новое слияние</span></div></div></section><section class="slide " id="s13" aria-roledescription="слайд" aria-label="13 из 19. До кода — критерий и проверка отказа" hidden><div class="slidebody"><div class="eyebrow">13 / Качество</div><h2>До кода — критерий и проверка отказа</h2><div class="rows "><div class="row"><span class="rnum">01</span><strong>Проект</strong><span>Зафиксировать условия перехода и инвариант. Показать, что при неизвестном условии запись невозможна.</span></div><div class="row"><span class="rnum">02</span><strong>Компонентный тест</strong><span>Проверить наблюдаемый эффект и восстановление. Для исправления — один и тот же тест до и после.</span></div><div class="row"><span class="rnum">03</span><strong>Task и prek</strong><span>Task запускает проверки. Хук проверяет индекс, Gitleaks и применимые линтеры. Изменённое дерево блокирует коммит.</span></div><div class="row"><span class="rnum">04</span><strong>Ревью и CI</strong><span>Проверить точную версию кандидата на актуальной базе. Удалять только настоящие дубли. Сверить Guide, README и Landing.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>На базовой версии CI проверяет README и Markdown. Компонентные тесты в Actions — отдельная задача №37.</span></div><div class="notes"><a class="more" href="#iteration--как-доказать-корректность-по-построению">Инварианты I-A — I-G <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Для прав, повторов и гонок — перебор трасс</span></div></div></section><section class="slide " id="s14" aria-roledescription="слайд" aria-label="14 из 19. Один MR на все маршруты autodev" hidden><div class="slidebody"><div class="eyebrow">14 / Интеграция</div><h2>Один MR на все маршруты autodev</h2><p class="intro">Резерв берём до открытия запроса на слияние. Резерв охватывает черновики, но не MR людей и агентов вне autodev.</p><ol class="flow"><li ><span class="mono">01</span><b>Резерв</b><span>Сверить свои MR и выдачи.</span></li><li ><span class="mono">02</span><b>Ревью + CI</b><span>Проверить кандидата и обе вершины.</span></li><li class="accent"><span class="mono">03</span><b>Merge</b><span>Сверить итоговое дерево, CI и оценку SHA.</span></li><li ><span class="mono">04</span><b>Локальный CD</b><span>Проверить сборку и активную версию.</span></li><li ><span class="mono">05</span><b>Git Cleanup</b><span>Сверить архив и чистоту дерева. Освободить место.</span></li></ol><div class="bracket"><span>После merge место занято до подтверждённой очистки</span></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Если main продвинулась, сверяем каждое слияние и его CI. Доставляем проверенную текущую версию, сохранившую результат задачи.</span></div><div class="notes"><a class="more" href="#iteration--от-открытия-mr-до-освобождения-места">Условия интеграции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Очистка — после отдельной приёмки</span></div></div></section><section class="slide " id="s15" aria-roledescription="слайд" aria-label="15 из 19. Работа продолжается и без Scheduler" hidden><div class="slidebody"><div class="eyebrow">15 / Внешняя работа</div><h2>Работа продолжается и без Scheduler</h2><div class="rows limits"><div class="row"><span class="rnum">01</span><strong>Одна задача</strong><span>Авторы работают параллельно в своих ветках. Внешний MR проходит ревью и CI без Scheduler, даже при ремонте контроллера.</span></div><div class="row"><span class="rnum">02</span><strong>Остались правки</strong><span>После rebase сохраняем полезные изменения в том же MR. Повторяем ревью и CI. Для закрытого issue нужны открытие и свежий допуск.</span></div><div class="row"><span class="rnum">03</span><strong>Деревья совпали</strong><span>Проверяем критерии и исходы операций. После закрытия своего MR без слияния возвращаем место. Ветка и журналы сохраняются.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Backlog задаёт приоритеты, OpenSpec хранит требования, Git показывает изменения. Autodev сохраняет обычный порядок работы.</span></div><div class="notes"><a class="more" href="#design--d0a-внешняя-работа">Граница управления <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">U9 · U10 · U11 · U12</span></div></div></section><section class="slide " id="s16" aria-roledescription="слайд" aria-label="16 из 19. Что взяли из десяти проектов" hidden><div class="slidebody"><div class="eyebrow">16 / Исследование</div><h2>Что взяли из десяти проектов</h2><div class="comparisons"><div><a class="" href="#symphony">Symphony<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Отличать простой от вопроса</span><a class="case" href="#case-S2">S2</a></div><div><a class="" href="#agent-orchestrator">Agent Orchestrator<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Разделять доставку и результат</span><a class="case" href="#case-S3">S3</a></div><div><a class="" href="#ovenspring">Oven Spring<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Ограничивать раунды исправлений</span><a class="case" href="#case-R3">R3</a></div><div><a class="" href="#orca">Orca<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Подтверждать остановку писателя</span><a class="case" href="#case-S4">S4</a></div><div><a class="" href="#gastown">Gas Town<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Замечать пропущенный такт</span><a class="case" href="#case-S5">S5</a></div><div><a class="" href="#bb">bb<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сверять цепочку входных данных</span><a class="case" href="#case-S6">S6</a></div><div><a class="" href="#oh-my-opencode-slim">oh-my-opencode-slim<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Изолировать контексты ролей</span><a class="case" href="#case-U1">U1</a></div><div><a class="" href="#coral">Coral<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Связывать отзыв с версией</span><a class="case" href="#case-R2">R2</a></div><div><a class="" href="#paperclip">Paperclip<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Закреплять задачу до доставки</span><a class="case" href="#case-P1">P1</a></div><div><a class="" href="#harnsy">harnsy<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сохранять результат до ответа</span><a class="case" href="#case-S3">S3</a></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Изучили код, тесты и документацию десяти проектов. Каждый механизм проверяем на сценариях ai-toolchain.</span></div><div class="notes"><a class="more" href="#adr--из-каких-примеров-взяты-механизмы">Механизмы → OpenSpec → испытания <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Название открывает разбор, код — испытание</span></div></div></section><section class="slide " id="s17" aria-roledescription="слайд" aria-label="17 из 19. Что проверено и что ещё предстоит" hidden><div class="slidebody"><div class="eyebrow">17 / Проверяемость</div><h2>Что проверено и что ещё предстоит</h2><div class="proof"><div><h3>Выполнено на снимках</h3><div><b>303</b><span>существующих Python-теста прошли</span></div><div><b>19</b><span>парных опытов на 16 исправлениях</span></div><div><b>10</b><span>трасс прерванного ревью воспроизведены</span></div></div>
+ <div><h3>План приёмки OpenSpec</h3><div><b>7</b><span>спецификаций с 39 требованиями</span></div><div><b>131</b><span>сценарий с наблюдаемым результатом</span></div><div><b>55</b><span>испытаний для 58 задач реализации</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Две ограниченные модели дали 27 контрпримеров при ослаблении условий. Это не заменяет проверку работающего контроллера и реальных блокировок.</span></div><div class="notes"><a class="more" href="#tests">Программа испытаний <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">На основе версии 540da9d</span></div></div></section><section class="slide " id="s18" aria-roledescription="слайд" aria-label="18 из 19. Каждая ступень — проверяемая поставка" hidden><div class="slidebody"><div class="eyebrow">18 / Внедрение</div><h2>Каждая ступень — проверяемая поставка</h2><div class="rows roadmap"><div class="row"><span class="rnum">A</span><strong>Исходная точка</strong><span>Сверить результат №40, журналы и актуальную main.</span></div><div class="row"><span class="rnum">B</span><strong>Квота GitHub</strong><span>Сохранить причину 403, согласовать срок между клиентами, убрать повторные чтения.</span></div><div class="row"><span class="rnum">M</span><strong>Выделение CLI</strong><span>Библиотека и тесты → tg-cli → gh-cli → autodev-cli → команды и миграция таймера.</span></div><div class="row"><span class="rnum">C</span><strong>Одна выдача</strong><span>Сравнить решения без записи. Затем проверить восстановление, один MR autodev, CD и очистку.</span></div><div class="row"><span class="rnum">D</span><strong>Два маршрута</strong><span>Отдельно принять параллельную подготовку независимых задач. Место MR общее для маршрутов autodev.</span></div><div class="row"><span class="rnum">E</span><strong>Допуск по цели</strong><span>Отдельно проверить подтверждение версии, предел расходов, отзыв и критерии результата.</span></div></div><div class="notes"><a class="more" href="#rollout--порядок-поставок">План, приёмка и откат <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Новые полномочия требуют отдельной приёмки</span></div></div></section><section class="slide dark" id="s19" aria-roledescription="слайд" aria-label="19 из 19. Первый шаг — сохранить срок после 403" hidden><div class="slidebody"><div class="eyebrow">19 / Решение для ревью</div><h2>Первый шаг — сохранить срок после 403</h2><p class="intro">Начать с B1 после завершения исходной выдачи. Критерий успеха: повторная проверка Apps до срока не делает публичного запроса.</p><div class="closing"><div><b>Граница внедрения</b><p>Один профиль ai-toolchain. Определяем порты существующих инструментов без новых адаптеров.</p></div><div><b>Что доказать до запуска</b><p>Остановку прежнего писателя, защиту актуальной базы и независимую сверку паузы таймера.</p></div><div><b>Проверка независимости</b><p>Провести внешний MR ремонта через обязательное ревью и CI при недоступном Scheduler.</p></div></div><div class="notes"><a class="more" href="#budget">Прочитать проект B1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#design">Полный RFC <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#adr">ADR-0004 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></div></section>
 </main>
 <footer><button class="control" id="contents" title="Содержание презентации" aria-label="Содержание презентации"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg><span>Содержание</span></button>
 <nav class="meter" aria-label="Перейти к слайду"><a href="#s1" aria-label="1. Непрерывная автономная разработка" title="1. Непрерывная автономная разработка"></a><a href="#s2" aria-label="2. Когда безопасная остановка становится тупиком" title="2. Когда безопасная остановка становится тупиком"></a><a href="#s3" aria-label="3. Один контроллер, изолированные этапы" title="3. Один контроллер, изолированные этапы"></a><a href="#s4" aria-label="4. Что должен доказать инструмент?" title="4. Что должен доказать инструмент?"></a><a href="#s5" aria-label="5. Требование, задача и допуск — разные факты" title="5. Требование, задача и допуск — разные факты"></a><a href="#s6" aria-label="6. Три CLI с разными полномочиями" title="6. Три CLI с разными полномочиями"></a><a href="#s7" aria-label="7. Одно дерево задачи, отдельные контексты" title="7. Одно дерево задачи, отдельные контексты"></a><a href="#s8" aria-label="8. Каждый такт начинается со сверки" title="8. Каждый такт начинается со сверки"></a><a href="#s9" aria-label="9. Что должно пережить смену сессии" title="9. Что должно пережить смену сессии"></a><a href="#s10" aria-label="10. Граница, после которой нельзя повторять" title="10. Граница, после которой нельзя повторять"></a><a href="#s11" aria-label="11. HTTP 403: когда можно снова читать?" title="11. HTTP 403: когда можно снова читать?"></a><a href="#s12" aria-label="12. Один вердикт, три внешних действия" title="12. Один вердикт, три внешних действия"></a><a href="#s13" aria-label="13. До кода — критерий и проверка отказа" title="13. До кода — критерий и проверка отказа"></a><a href="#s14" aria-label="14. Один MR на все маршруты autodev" title="14. Один MR на все маршруты autodev"></a><a href="#s15" aria-label="15. Работа продолжается и без Scheduler" title="15. Работа продолжается и без Scheduler"></a><a href="#s16" aria-label="16. Что взяли из десяти проектов" title="16. Что взяли из десяти проектов"></a><a href="#s17" aria-label="17. Что проверено и что ещё предстоит" title="17. Что проверено и что ещё предстоит"></a><a href="#s18" aria-label="18. Каждая ступень — проверяемая поставка" title="18. Каждая ступень — проверяемая поставка"></a><a href="#s19" aria-label="19. Первый шаг — сохранить срок после 403" title="19. Первый шаг — сохранить срок после 403"></a></nav>
@@ -530,7 +530,7 @@ article mark{background:#e7f8a9;color:inherit}
 <aside id="readerbar" hidden><button class="back"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span>К слайду</span> <b></b></button><button class="control" id="library" title="Документы RFC" aria-label="Документы RFC"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg><span>Документы</span></button></aside>
 <main id="reader" hidden><nav id="chapters" aria-label="Документы RFC">
 <label class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17l5 5M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 1 1 15 0"/></svg><input type="search" aria-label="Найти документ по фразе" placeholder="Поиск по текстам"></label>
-<div id="noresults" hidden>Совпадений нет</div><section class="navgroup"><h3>Архитектура</h3><a class="doclink" href="#design">Текст RFC</a><a class="doclink" href="#adr">ADR-0004 · autodev</a><a class="doclink" href="#proposal">Предложение</a><a class="doclink" href="#map">Карта системы</a><a class="doclink" href="#queue">Аудит очереди</a></section><section class="navgroup"><h3>Устройство и внедрение</h3><a class="doclink" href="#protocol">Протокол контроллера</a><a class="doclink" href="#iteration">Стандарт итерации</a><a class="doclink" href="#cli">CLI и команды</a><a class="doclink" href="#goals">Допуск по цели</a><a class="doclink" href="#budget">Первое исправление B1</a><a class="doclink" href="#rollout">План внедрения</a><a class="doclink" href="#tasks">Задачи реализации</a><a class="doclink" href="#tests">Программа испытаний</a></section><section class="navgroup"><h3>OpenSpec · требования</h3><a class="doclink" href="#boundaries">K · Контракты срезов</a><a class="doclink" href="#tooling">M · Инструменты</a><a class="doclink" href="#quota">Q · Квота GitHub</a><a class="doclink" href="#cycle">U · Итерация</a><a class="doclink" href="#supervision">S, R · Восстановление</a><a class="doclink" href="#isolation">P · Изоляция</a><a class="doclink" href="#objectives">G · Утверждённая цель</a></section><section class="navgroup"><h3>Исследование</h3><a class="doclink" href="#sources">Методика и References</a><a class="doclink" href="#audit">Аудит остановок</a><a class="doclink" href="#history">История исправлений</a><a class="doclink" href="#github">Измерения GitHub</a><a class="doclink" href="#matrix">Сравнение механизмов</a></section><section class="navgroup"><h3>Десять аналогов</h3><a class="doclink" href="#symphony">Symphony</a><a class="doclink" href="#agent-orchestrator">Agent Orchestrator</a><a class="doclink" href="#ovenspring">Oven Spring</a><a class="doclink" href="#orca">Orca</a><a class="doclink" href="#gastown">Gas Town</a><a class="doclink" href="#bb">bb</a><a class="doclink" href="#oh-my-opencode-slim">oh-my-opencode-slim</a><a class="doclink" href="#coral">Coral</a><a class="doclink" href="#paperclip">Paperclip</a><a class="doclink" href="#harnsy">harnsy</a></section><section class="navgroup"><h3>Воспроизводимые опыты</h3><a class="doclink" href="#measure">Замер запросов</a><a class="doclink" href="#replay">Трассы истории</a><a class="doclink" href="#probe">Проверки границ</a><a class="doclink" href="#model">Модель двух задач</a><a class="doclink" href="#recovery">Модель восстановления</a></section><section class="navgroup"><h3>Исходные инструкции</h3><a class="doclink" href="#current">Процесс на базовой версии</a><a class="doclink" href="#gh-guide">Справочник GitHub Apps</a><a class="doclink" href="#package">Как продолжить работу</a></section></nav><div id="articles"><article data-key="design" id="design" hidden><h1>RFC: непрерывная автономная агентская разработка</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#design--context">Контекст</a><a class="level2" href="#design--goals--non-goals">Цели и границы</a><a class="level2" href="#design--decisions">Решения</a><a class="level3" href="#design--d0-единый-стандарт-каждой-итерации">D0. Единый стандарт каждой итерации</a><a class="level3" href="#design--d0a-внешняя-работа">D0a. Внешняя работа</a><a class="level3" href="#design--d1-два-контура-наблюдения-и-один-путь-записи">D1. Два контура наблюдения и один путь записи</a><a class="level3" href="#design--d2-развести-полномочия-и-содержание-работы">D2. Развести полномочия и содержание работы</a><a class="level3" href="#design--d3-сохранять-решение-до-передачи-работы">D3. Сохранять решение до передачи работы</a><a class="level3" href="#design--d4-учитывать-стоимость-до-отправки">D4. Учитывать стоимость до отправки</a><a class="level3" href="#design--d5-наблюдать-все-обязательства-исполнять-только-разрешённые">D5. Наблюдать все обязательства, исполнять только разрешённые</a><a class="level3" href="#design--d6-восстанавливать-по-фазам">D6. Восстанавливать по фазам</a><a class="level3" href="#design--d7-параллельная-работа-и-допуск-по-цели-независимы">D7. Параллельная работа и допуск по цели независимы</a><a class="level2" href="#design--risks--trade-offs">Риски и компромиссы</a><a class="level2" href="#design--migration-plan">Порядок внедрения</a></details>
+<div id="noresults" hidden>Совпадений нет</div><section class="navgroup"><h3>Архитектура</h3><a class="doclink" href="#design">Текст RFC</a><a class="doclink" href="#adr">ADR-0004 · autodev</a><a class="doclink" href="#proposal">Предложение</a><a class="doclink" href="#map">Карта системы</a><a class="doclink" href="#queue">Аудит очереди</a></section><section class="navgroup"><h3>Устройство и внедрение</h3><a class="doclink" href="#protocol">Протокол контроллера</a><a class="doclink" href="#iteration">Стандарт итерации</a><a class="doclink" href="#cli">CLI и команды</a><a class="doclink" href="#goals">Допуск по цели</a><a class="doclink" href="#budget">Первое исправление B1</a><a class="doclink" href="#rollout">План внедрения</a><a class="doclink" href="#tasks">Задачи реализации</a><a class="doclink" href="#tests">Программа испытаний</a></section><section class="navgroup"><h3>OpenSpec · требования</h3><a class="doclink" href="#boundaries">K · Контракты срезов</a><a class="doclink" href="#tooling">M · Инструменты</a><a class="doclink" href="#quota">Q · Квота GitHub</a><a class="doclink" href="#cycle">U · Итерация</a><a class="doclink" href="#supervision">S, R · Восстановление</a><a class="doclink" href="#isolation">P · Изоляция</a><a class="doclink" href="#objectives">G · Утверждённая цель</a></section><section class="navgroup"><h3>Исследование</h3><a class="doclink" href="#sources">Методика и References</a><a class="doclink" href="#audit">Аудит остановок</a><a class="doclink" href="#history">История исправлений</a><a class="doclink" href="#github">Измерения GitHub</a><a class="doclink" href="#matrix">Сравнение механизмов</a></section><section class="navgroup"><h3>Десять аналогов</h3><a class="doclink" href="#symphony">Symphony</a><a class="doclink" href="#agent-orchestrator">Agent Orchestrator</a><a class="doclink" href="#ovenspring">Oven Spring</a><a class="doclink" href="#orca">Orca</a><a class="doclink" href="#gastown">Gas Town</a><a class="doclink" href="#bb">bb</a><a class="doclink" href="#oh-my-opencode-slim">oh-my-opencode-slim</a><a class="doclink" href="#coral">Coral</a><a class="doclink" href="#paperclip">Paperclip</a><a class="doclink" href="#harnsy">harnsy</a></section><section class="navgroup"><h3>Воспроизводимые опыты</h3><a class="doclink" href="#measure">Замер запросов</a><a class="doclink" href="#replay">Трассы истории</a><a class="doclink" href="#probe">Проверки границ</a><a class="doclink" href="#model">Модель двух задач</a><a class="doclink" href="#recovery">Модель восстановления</a></section><section class="navgroup"><h3>Исходные инструкции</h3><a class="doclink" href="#current">Процесс на базовой версии</a><a class="doclink" href="#gh-guide">Справочник GitHub Apps</a><a class="doclink" href="#package">Как продолжить работу</a></section></nav><div id="articles"><article data-key="design" id="design" hidden><h1>RFC: непрерывная автономная агентская разработка</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#design--context">Контекст</a><a class="level2" href="#design--goals--non-goals">Цели и границы</a><a class="level2" href="#design--decisions">Решения</a><a class="level3" href="#design--инструменты-по-назначению">Инструменты по назначению</a><a class="level3" href="#design--d0-единый-стандарт-каждой-итерации">D0. Единый стандарт каждой итерации</a><a class="level3" href="#design--d0a-внешняя-работа">D0a. Внешняя работа</a><a class="level3" href="#design--d1-два-контура-наблюдения-и-один-путь-записи">D1. Два контура наблюдения и один путь записи</a><a class="level3" href="#design--d2-развести-полномочия-и-содержание-работы">D2. Развести полномочия и содержание работы</a><a class="level3" href="#design--d3-сохранять-решение-до-передачи-работы">D3. Сохранять решение до передачи работы</a><a class="level3" href="#design--d4-учитывать-стоимость-до-отправки">D4. Учитывать стоимость до отправки</a><a class="level3" href="#design--d5-наблюдать-все-обязательства-исполнять-только-разрешённые">D5. Наблюдать все обязательства, исполнять только разрешённые</a><a class="level3" href="#design--d6-восстанавливать-по-фазам">D6. Восстанавливать по фазам</a><a class="level3" href="#design--d7-параллельная-работа-и-допуск-по-цели-независимы">D7. Параллельная работа и допуск по цели независимы</a><a class="level2" href="#design--risks--trade-offs">Риски и компромиссы</a><a class="level2" href="#design--migration-plan">Порядок внедрения</a></details>
 <p>Статус: <strong>предложение для ревью</strong>, 27 декабря 2026 года. База: <code>540da9d</code>.
 Действующие правила — <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.</p>
 <p><strong>Решение:</strong> один доверенный контроллер <code>autodev-cli</code> координирует
@@ -583,6 +583,20 @@ article mark{background:#e7f8a9;color:inherit}
 профиль использует только существующие интеграции. Не разрабатываем
 новые адаптеры, их имитации, второй профиль или систему плагинов.</p>
 <h2 id="design--decisions">Решения</h2>
+<h3 id="design--инструменты-по-назначению">Инструменты по назначению</h3>
+<p>Autodev автоматизирует обычный порядок работы проекта. Для каждого
+правила сначала описываем, как участник решил бы задачу без Scheduler
+и чем проверил бы результат. Дополнительное ограничение для агента
+требует конкретной причины: например, два исполнителя могут повторить
+одну запись после обрыва связи. Указываем риск, границы запрета,
+способ проверки и условие продолжения. Ограничения выдачи действуют
+только на её исполнителей.</p>
+<p>Backlog задаёт план и приоритеты, OpenSpec хранит требования и предложения,
+Git показывает историю и содержимое изменений. Состояние MR, его ревью
+и проверки сверяем у соответствующих источников. Карточка не блокирует
+ветку. Отметка в <code>tasks.md</code> не подтверждает слияние. Равенство деревьев
+не доказывает выполнение критерия без его проверки. Если обычная операция
+требует обхода Scheduler, исправляем интеграцию autodev.</p>
 <h3 id="design--d0-единый-стандарт-каждой-итерации">D0. Единый стандарт каждой итерации</h3>
 <p>Для всех маршрутов и ролей autodev действует <a href="#iteration">единый договор</a>.
 Сначала определить результат, границы, инварианты и компонентные
@@ -603,13 +617,12 @@ article mark{background:#e7f8a9;color:inherit}
 свои ветка, дерево и полномочия. Общее ограничение в один MR относится
 только к работе под управлением autodev. Второй внутренний маршрут
 требует своей приёмки; внешняя работа от неё не зависит.</p>
-<p><strong>Q19.</strong> Сравниваем цель, ресурс и эффект. Два изменения одного файла
-могут быть независимы, а разные файлы могут менять один контракт.
-Если внешний автор уже выполняет ту же работу, autodev уступает спорный
-шаг, фиксирует причину, ответственного и срок сверки. Он продолжает
-независимое наблюдение и проверяет, не достигнут ли результат на <code>main</code>.
-Неизвестный исход собственной записи требует сверки даже после внешнего
-исправления. Само появление другого MR не считается конфликтом.</p>
+<p><strong>Q19 с уточнением Q23.</strong> Человек и autodev могут одновременно решать
+одну задачу в разных ветках. Совпадение issue, файлов или цели не даёт
+приоритета ни одной стороне. Если два действия несовместимо меняют один
+общий ресурс, autodev откладывает только эту запись и зависимые шаги.
+Он сохраняет причину, ответственного и срок сверки. Правило одной
+выдачи на задачу по-прежнему действует внутри autodev.</p>
 <p><strong>Q20.</strong> Для обычного MR доступен самостоятельный запрос обязательного
 ревью. Автор действует со своими правами, ревьюер — независимо от автора
 и Scheduler. Канал ревью проверяет репозиторий, конкретный MR, обе
@@ -617,11 +630,27 @@ article mark{background:#e7f8a9;color:inherit}
 выдача разработки. Защита <code>main</code>, исправление замечаний, обязательный CI
 и проверка происхождения одобрения остаются общими. Отказ самой проверки
 не считается успехом. Слияние внешнего MR остаётся за его участниками.</p>
-<p>Пример: при зависшем MR autodev внешний агент готовит исправление
-контроллера. Обычное ревью и CI проходят без запуска очереди. После
-слияния исправления autodev сверяет исходную операцию на прежних версиях,
-затем пересобирает кандидата на новой базе и повторяет ревью и CI.
-См. <a href="#tests--u-стандарт-итерации">испытания U9–U12</a>.</p>
+<p><strong>Q21. Первым слили MR autodev A.</strong> Если ответ потерялся, а человек уже
+слил B, подтвердить A по его PR и истории защищённой <code>main</code>. Для каждого
+слияния проверить свой SHA, дерево и CI, сохранить оценку выпуска.
+Если B сохраняет результат A, доставить проверенную текущую версию B.
+После успешной поставки и очистки A вернуть место. При отказе CI,
+утрате результата или сомнении сохранить прежнюю поставку и резерв,
+передать разбор владельцу. См. <a href="#iteration--два-слияния-подряд">проверку истории</a>.</p>
+<p><strong>Q22. Первым слили внешний MR.</strong> После сверки исходных операций
+контроллер проверяет rebase в изоляции. Если дерево совпало с <code>main</code>
+и критерии выполнены, обычная выдача может автоматически завершиться
+с исходом «решено без слияния». Для закрытия своего открытого MR нужно
+отдельно принять это право. До приёмки дождаться закрытия участником.
+Условия возврата места — в <a href="#protocol--решено-без-слияния">протоколе</a>.</p>
+<p><strong>Q23. После rebase остались полезные изменения.</strong> Автор второй ветки
+сверяет их с задачей и заново проходит проверки. Например, первый MR
+исправил ошибку, а во втором остался регрессионный тест. Autodev
+сохраняет тест в своей ветке и продолжает в том же MR. При открытом
+issue, неизменных границах и действующем допуске повторное разрешение
+не нужно. Если issue уже закрыт, запросить у владельца повторное открытие
+и свежий допуск до записи. Смена цели требует нового согласования.
+См. <a href="#tests--u-стандарт-итерации">испытания U9–U12</a> и R4.</p>
 <h3 id="design--d1-два-контура-наблюдения-и-один-путь-записи">D1. Два контура наблюдения и один путь записи</h3>
 <p><strong>Вертикальные срезы и порты.</strong> В одном процессе <code>autodev-cli</code> срезы
 обмениваются результатами через публичные договоры. Каждый пакет
@@ -810,7 +839,8 @@ article mark{background:#e7f8a9;color:inherit}
 После реального слияния <code>develop</code> отвечает за <code>task gh:release:check</code>
 из актуальной доверенной <code>main</code> и передачу результата. ReleaseAgent
 может использовать доказательство для того же SHA. Два независимых
-запуска проверки ради одного отчёта не требуются.</p>
+запуска проверки ради одного отчёта не требуются. Пока команда оценивает
+только вершину, для пропущенного SHA нужен отдельный путь оценки по Q21.</p>
 <p>После сна выполнить одну сверку текущего состояния. Объединять можно
 только повторные статусы, сохраняя события отзыва прав, смены раунда
 и итог каждого слияния. Приём поручения, сохранение результата, ответ
@@ -1512,9 +1542,14 @@ E5 — воспроизведённый опыт. <a href="#sources--references"
 <td>Реестр выдач, назначения, резервы, поручения и сроки. При неизвестном эффекте — сверка</td>
 </tr>
 <tr>
+<td>Git</td>
+<td>Что входит в версию и какие изменения остались после rebase?</td>
+<td>Родители коммитов, деревья и diff по точным SHA. Одинаковое содержимое не устанавливает авторство слияния</td>
+</tr>
+<tr>
 <td><code>gh-cli</code></td>
-<td>Что показали Git и GitHub и допустима ли конкретная операция?</td>
-<td>Привязка, состояние веток, Apps, доказательства проверок и история внешних действий</td>
+<td>Какой результат подтвердил GitHub и допустима ли операция?</td>
+<td>Привязка, состояние MR и веток, Apps, доказательства проверок и история внешних действий</td>
 </tr>
 <tr>
 <td><code>tg-cli</code></td>
@@ -1538,6 +1573,17 @@ E5 — воспроизведённый опыт. <a href="#sources--references"
 </tr>
 </tbody>
 </table></div>
+<h3 id="adr--как-проверить-правило-autodev">Как проверить правило autodev</h3>
+<p>Сначала опишите обычное действие участника и результат в самом
+инструменте. Затем сравните с тем же действием через autodev при тех же
+правах и фактах. Пример: два автора исправляют одну ошибку. Git позволяет
+им работать в разных ветках. Блокировка по номеру карточки лишила бы
+второго автора возможности добавить пропущенный тест.</p>
+<p>Если агенту нужно дополнительное ограничение, укажите, какую ошибку
+оно предотвращает, кому адресовано и как продолжить работу. Например,
+после потери ответа на создание MR агент сверяет свою отправку. Другие
+участники по-прежнему могут открывать MR. Проверяем оба пути по
+<a href="#boundaries--requirement-порты-по-назначению">договору портов</a>.</p>
 <h3 id="adr--backlog-и-openspec">Backlog и OpenSpec</h3>
 <p>Сейчас <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/DEVELOPMENT.md#как-подготовить-issue" target="_blank" rel="noopener noreferrer">backlog</a> — подготовленные
 GitHub Issues. Владелец определяет приоритет. Действующий
@@ -2156,11 +2202,19 @@ App по-прежнему отклоняется, а токен другой р�
 диспетчера, можно проверить и слить без обслуживания его очереди.
 Ревьюер использует независимый вход и историю проверки конкретного MR.
 Внешний автор не обязан разблокировать чужую попытку. Autodev не управляет
-его MR, веткой, деревом и обсуждениями. Он уступает только конфликтующий
-шаг и его зависимости, продолжая сверку неизвестных операций.</p>
-<p>После внешнего merge нужно учесть новый SHA, проверить достижение цели
-и заново проверить оставшиеся изменения на актуальной базе. Внешнее
-слияние не доказывает исход прежней записи. Проверить оба порядка
+его MR, веткой, деревом и обсуждениями. При несовместимой записи в общий
+ресурс он откладывает эту запись и её зависимости.</p>
+<p>Если внешний автор слил свою ветку первым, autodev проверяет rebase
+в изоляции. Полезный остаток проходит новый раунд в том же MR. Если
+issue закрыт, для продолжения нужны повторное открытие и свежий допуск.
+При пустом результате и выполненных критериях действует отдельный
+<a href="#protocol--решено-без-слияния">выход без слияния</a>.</p>
+<p>Если первым слили MR autodev и ответ потерялся, следующий внешний
+merge не мешает подтвердить первый по его PR и истории <code>main</code>.
+Сохраняем CI и оценку каждого SHA. Для CD выбираем проверенную
+актуальную версию, на которой повторно подтверждён результат задачи.
+См. <a href="#iteration--два-слияния-подряд">два слияния подряд</a>.
+Проверить оба порядка
 публикации и недоступность Scheduler по
 <a href="#cycle--requirement-независимость-внешней-работы">требованию</a>
 и <a href="#tests--u-стандарт-итерации">испытаниям U9–U12</a>.</p>
@@ -2180,6 +2234,10 @@ App по-прежнему отклоняется, а токен другой р�
 <tr>
 <td>Допуск отозван, обычный MR никогда не создавался</td>
 <td>После доказанной неотправки или окончательного отказа без эффекта, сверки всех писателей и отдельной отмены владельца вернуть обычный резерв</td>
+</tr>
+<tr>
+<td>Свой MR закрыт без merge после внешней работы</td>
+<td>Вернуть обычный резерв автоматически только по Q22. Сохранить дерево и журналы. Право самому закрыть свой MR требует отдельной приёмки</td>
 </tr>
 <tr>
 <td>Контроллер сломан при открытом MR autodev</td>
@@ -2459,8 +2517,11 @@ B3 убирает повтор списка и защищает резерв в�
 Git Cleanup.</li>
 <li>Люди и агенты вне выдачи autodev работают параллельно, включая
 публикацию, независимое ревью и слияние по правилам репозитория.
-Остановка Scheduler не блокирует их. При конфликте уступает только
-затронутый шаг autodev. См. <a href="#design--d0a-внешняя-работа">границу управления</a>.</li>
+Одна задача может идти в двух ветках. После первого слияния автор
+второй ветки делает rebase и проверяет оставшиеся изменения. Для
+пустого результата предусмотрено завершение без слияния. При потере
+ответа на merge сверять каждый итоговый SHA в истории <code>main</code>.
+См. <a href="#design--d0a-внешняя-работа">границу управления</a>.</li>
 <li>Отдельно принять режим, в котором владелец один раз утверждает версию
 цели, границы и бюджет. Агенты доводят её до проверенной <code>main</code>,
 оценивают выпуск и завершают поставку по тому же стандарту. До приёмки
@@ -3663,6 +3724,12 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 <td>T3; нельзя вернуться на исправление в закрытом MR</td>
 </tr>
 <tr>
+<td><code>claimed / verifying → resolved-externally</code></td>
+<td>Пустой rebase, критерии доказаны, свой MR закрыт без слияния, выполнены условия Q22</td>
+<td>Контроллер одновременно завершает попытку и возвращает обычный резерв</td>
+<td>T3 при неизвестном эффекте; при остатке работы применить Q23</td>
+</tr>
+<tr>
 <td><code>merged → integrated</code></td>
 <td>Подтверждён успешный итоговый CI и получена оценка SHA</td>
 <td>Контроллер сверяет версию, источник и итог проверок</td>
@@ -3670,8 +3737,8 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 </tr>
 <tr>
 <td><code>integrated → delivered</code></td>
-<td>Получена оценка для SHA и подтверждена активация после проверок</td>
-<td>Ответственный за слияние и контроллер CD передают отчёт и квитанцию</td>
+<td>Получены оценки и успешные CI, подтверждена активация актуальной версии с результатом задачи</td>
+<td>Контроллер CD связывает исходный SHA с квитанцией фактической поставки по Q21</td>
 <td>T2/T5; сверить активную версию</td>
 </tr>
 <tr>
@@ -3782,6 +3849,18 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 <td>Проверены локальное дерево и ветка после очистки</td>
 <td>Контроллер освобождает место MR вместе с подтверждением результата</td>
 <td>T3; не повторять неизвестное удаление</td>
+</tr>
+<tr>
+<td><code>reconciling → resolved-externally</code></td>
+<td>Обычная выдача прошла проверку Q22</td>
+<td>Контроллер сохраняет доказательства и завершает задачу без собственного merge</td>
+<td>T3; при разрыве читать ревизию и журнал</td>
+</tr>
+<tr>
+<td><code>reconciling → working</code></td>
+<td>После rebase остались полезные изменения, MR открыт, исходные операции сверены, допуск действителен</td>
+<td><code>develop</code> продолжает в той же ветке и MR с новой базой</td>
+<td>T6 при закрытом issue; проверить повторное открытие и свежий допуск</td>
 </tr>
 <tr>
 <td><code>* → reconciling</code></td>
@@ -4039,7 +4118,9 @@ PR и историю своей операции. У места одноврем
 писателей, незакрытых эффектов и отдельное решение владельца.
 Одна транзакция отменяет попытку и резерв без удаления.</li>
 <li><strong>После merge.</strong> Штатно <code>held(A) → free</code> только вместе с <code>confirmed</code>
-и <code>done</code> после CD и Git Cleanup. При окончательном отказе CI или CD
+и <code>done</code> после CD и Git Cleanup. При продвижении <code>main</code> сверить
+<a href="#iteration--два-слияния-подряд">каждое слияние</a> и фактическую
+поставку по Q21. При окончательном отказе CI или CD
 зафиксировать <code>blocked</code> с фазой, сохранить оценку, ожидать T6.</li>
 <li><strong>Аварийная передача.</strong> По решению владельца сверить инцидент, SHA,
 закрытие MR, отсутствие неопределённых операций и назначенную задачу B.
@@ -4061,12 +4142,52 @@ PR и историю своей операции. У места одноврем
 На одно решение допустим один новый вызов. При новом отказе вернуться
 к разбору. Потеря ответа, произвольный 4xx или пустой поиск такой
 переход не разрешают.</li>
+<li><strong>Решено без слияния.</strong> Только для обычного <code>held(A)</code> с собственным
+MR действует отдельный переход <a href="#protocol--решено-без-слияния">Q22</a>.</li>
 </ol>
 <p>При потере ответа перечитать ревизию, журнал операции и внешние факты.
 Нельзя по отсутствию MR заключить, что место свободно. Окончательный
 отказ CI отличать от незавершённого запуска по его статусу и версии.
 Оценка «ждать» по причинам выпуска сама по себе не мешает локальному
 CD при успешном CI и выполнении прочих условий.</p>
+<h3 id="protocol--решено-без-слияния">Решено без слияния</h3>
+<ol>
+<li>При продвижении <code>main</code> начать сверку. Зафиксировать выдачу, ревизию
+места, ID своего MR, исходную базу, подтверждённую вершину своей
+ветки и новый SHA <code>main</code>. Остановить прежних писателей. Сверить
+эффекты, включая возможное слияние. При подтверждённом merge применить
+Q21. При неизвестном исходе сохранить место и перейти к T3.</li>
+<li>В изолированной копии воспроизвести rebase всех собственных изменений
+на новую <code>main</code>. Сохранить список исходных коммитов и результат
+переноса каждого. Не пропускать конфликты, не менять исходную ветку.
+Сравнить идентификаторы деревьев результата и <code>main</code>, проверить
+критерии исходной задачи на этой версии <code>main</code>. Нулевого числа
+коммитов, закрытого issue или совпадения заголовков недостаточно.</li>
+<li>При остатке работы сохранить изменения в той же ветке и MR по
+<a href="#design--d0a-внешняя-работа">Q23</a>. При закрытом issue сохранить
+результат локально до повторного открытия владельцем и свежего
+допуска. При конфликте, закрытом MR с остатком, неполной проверке
+или невыполненных критериях удерживать место, указать причину,
+ответственного и срок разбора. Смена любой вершины требует новой сверки.</li>
+<li>При равенстве деревьев и выполненных критериях проверить закрытие
+своего MR без merge. Если он открыт, до отдельной приёмки права
+закрытия ждать участника. После приёмки <code>develop</code> через доверенный
+<code>gh-cli</code> может закрыть только этот MR, даже если внешний MR уже
+закрыл issue. Проверить полномочия, отсутствие паузы и запретов,
+принадлежность, автора и обе вершины. Требовать защиту от смены
+версий при записи; без неё оставить закрытие человеку. Записать
+намерение до отправки. При потере ответа сверить тот же MR без
+повтора. Это право не разрешает менять issue, удалять ветку,
+закрывать чужой MR или продолжать разработку без допуска.</li>
+<li>Повторно подтвердить обе вершины, <code>closed</code> и <code>merged=false</code>,
+сохранность исходного дерева, ветки и журналов, отсутствие писателей
+и неопределённых операций. Одной транзакцией по ожидаемой ревизии
+записать <code>resolved-externally</code> для Task и Attempt и <code>held(A) → free</code>.
+Отдельное решение владельца для этого перехода не требуется.
+После перезапуска сверить запись. Не присваивать внешний merge,
+не выполнять CD или Git Cleanup этой выдачи. Оценка внешнего SHA
+сохраняется отдельно. Переход не действует для <code>held-repair</code>.</li>
+</ol>
 <h2 id="protocol--что-сохранять-и-как-сверять">Что сохранять и как сверять</h2>
 <p>При захвате фиксировать ID и ревизию проверенной сборки профиля, версии
 портов и соответствие функции конкретному источнику. Для внешней ссылки
@@ -4300,13 +4421,18 @@ suite, run, номер попытки и job. Два <code>lint</code> разн�
 <td>Оставить чужие обсуждения и нити с ответами участникам</td>
 </tr>
 <tr>
+<td>Закрытие своего MR по Q22</td>
+<td>Намерение, выдача, автор, ID, обе вершины, <code>closed</code> без merge и доказательства пустого rebase</td>
+<td>Не повторять закрытие. При состоявшемся merge перейти к сверке слияния</td>
+</tr>
+<tr>
 <td>Слияние</td>
-<td>Автор, PR, обе вершины, <code>mergeCommit</code>, закрытие issue, дерево, защита, локальная и удалённая <code>main</code>, итоговый CI</td>
+<td>Автор, PR, обе вершины, <code>mergeCommit</code>, закрытие issue, дерево и место в истории защищённой <code>main</code>. Для готовности к CD отдельно проверить CI и оценку каждого SHA</td>
 <td>Удерживать интеграцию. Если внешняя проверка не пускает устаревшую копию, требуется доверенная сверка до fast-forward</td>
 </tr>
 <tr>
 <td>CD</td>
-<td>Итоговый SHA, дерево и отпечаток проверенного комплекта совпадают с фактически активной версией</td>
+<td>SHA поставки, дерево и отпечаток комплекта совпадают с активной версией. Для потомка доказано сохранение результата исходного SHA</td>
 <td>Сверить указатель, обе версии и работоспособность. Не переключать повторно вслепую</td>
 </tr>
 <tr>
@@ -4478,7 +4604,7 @@ GitHub Apps обновляется справочник автора. Если �
 <tbody>
 <tr>
 <td>I-A. Не более одного места MR</td>
-<td>Захват, возврат неиспользованного резерва и передача ремонту атомарно сверяют ревизию и владельца. Для открытия нужен свой резерв. Закрытие PR не освобождает место</td>
+<td>Захват, возврат места и передача ремонту атомарно сверяют ревизию и владельца. Для открытия нужен свой резерв. Самого закрытия PR недостаточно</td>
 <td>Два победителя выбора, забытый черновик, освобождение по таймауту</td>
 </tr>
 <tr>
@@ -4544,7 +4670,7 @@ GitHub Apps обновляется справочник автора. Если �
 <li>Сверить открытые PR, включая черновики, с историей своих отправок.
 Внешние MR не занимают место. При неясном результате своего создания,
 нескольких собственных MR или неполной сверке остановить зависимую
-публикацию autodev. При конфликте уступить спорный шаг. До открытия
+публикацию autodev. Проверить конфликт записи в общий ресурс. До открытия
 атомарно получить обычный резерв либо подтвердить свой резерв ремонта.
 Обновлять только свой прежний MR. После потери ответа держать резерв.</li>
 <li>Пока A владеет местом, B готовит изменения только в своей области.
@@ -4559,12 +4685,49 @@ GitHub Apps обновляется справочник автора. Если �
 <li>Сверить дерево после rebase, даже если изменился только SHA. Как
 только слияние подтверждено, закрепить за SHA обязательство оценки.
 Из чистой обновлённой <code>main</code> проверить итоговый CI и выполнить
-<code>task gh:release:check</code> также при его отказе. Пока CI не завершён,
+<code>task gh:release:check</code> также при его отказе. Если <code>main</code> уже ушла
+вперёд, применить порядок ниже. Пока CI не завершён,
 отчёт предварительный. Итоговый отказ даёт оценку «ждать» с причиной
 и условием повторной проверки. Не отождествлять <code>ci: false</code> с отказом
 без проверки самого запуска. Если отчёт недоступен, сохранять
 обязательство и место. Итоговый CI и локальная активация — разные факты.</li>
 </ol>
+<h3 id="iteration--два-слияния-подряд">Два слияния подряд</h3>
+<p>GitHub принял merge A, ответ потерялся. К моменту сверки <code>main</code> уже
+содержит внешний merge B. Запрос A больше не отправлять.</p>
+<ol>
+<li>По журналу отправки найти исходный PR A. Проверить репозиторий,
+автора, обе исходные вершины, одобрение, закрытие задачи и факт
+слияния. Получить из PR итоговый <code>mergeCommit</code> A. Проследить от
+принятой базы до A цепочку rebase и от A до B непрерывную историю
+защищённой <code>main</code>. Сравнить дерево A с одобренным кандидатом A.
+Совпадения файлов в B недостаточно. Повторить сверку для каждого
+последующего слияния по его PR и собственным доказательствам.</li>
+<li>Для каждого итогового SHA сохранить отдельные итоговый CI и оценку
+выпуска, включая отрицательную. Для предка нужна проверка по точному
+снимку истории из чистой доверенной копии. Действующая команда
+<code>task gh:release:check</code> проверяет вершину; до приёмки оценки предка
+оставить его обязательство открытым. Не подставлять отчёт B за A.
+Обновлять основную копию только fast-forward.</li>
+<li>До CD проверить успех CI всех этих версий и повторить критерии A
+на текущей B: потомок может отменить исправление. Сохранить связь
+«источник A → поставка B» с обоими SHA и деревьями. Перед активацией
+снова сверить вершину. Если появилась C, проверить продолжение истории
+и пересобрать поставку на C. Не активировать устаревшую сборку.</li>
+<li>Подтвердить активацию актуальной версии, затем выполнить Git Cleanup
+только для A и освободить её место. При ожидании CI сохранить срок
+проверки. При отказе, потере результата A или недостоверных данных
+сохранить резерв и прежнюю исправную поставку, передать разбор
+владельцу. Это не ограничивает внешние слияния.</li>
+</ol>
+<h3 id="iteration--если-внешняя-ветка-вошла-первой">Если внешняя ветка вошла первой</h3>
+<p>После сверки прежних операций выполнить пробный rebase в отдельной копии
+по <a href="#protocol--решено-без-слияния">протоколу</a>. При полезном остатке
+обновить ту же ветку и MR по правилам допуска Q23. Пересобрать кандидата,
+заново пройти тесты, независимое ревью и CI. При конфликте сохранить
+изменения для разбора. Пустой результат с подтверждёнными критериями
+и закрытым без слияния MR допускает отдельный возврат места. У этой
+выдачи нет собственного CD и Git Cleanup. Оценка внешнего SHA обязательна.</p>
 <h3 id="iteration--отзыв-до-открытия-mr">Отзыв до открытия MR</h3>
 <p>Если допуск отозван после резервирования, немедленно прекратить работу.
 Владелец может отдельно отменить обычный резерв, по которому MR никогда
@@ -5300,9 +5463,14 @@ S1–S5 с занятым исполнителем и потерей ответ�
 До включения доказать, что при остановке Scheduler внешний автор
 может провести обычный MR через независимое ревью и слияние.
 Разделить инструкции, права и состояние двух путей. Общая защита
-<code>main</code> обязательна для обоих. При отказе отключать только autodev.</li>
+<code>main</code> обязательна для обоих. При отказе отключать только autodev.
+На одном issue проверить две ветки и оба результата rebase по U11.
+Отдельно принять закрытие только своего MR без слияния. До приёмки
+или при отсутствии защиты обеих вершин закрывает участник.</li>
 <li><strong>C5. Локальный CD.</strong> Из точного SHA собирать и проверять отдельную
 версию сайта и инструментов. Проверить активацию и отказ по U6–U7.
+По R4 и U12 проверить оценку предка, сохранение результата на текущей
+вершине и поставку этой вершины после двух последовательных слияний.
 При отказе CI сохранить оценку. Проверить, что после решения владельца
 назначенный ремонт удерживает резерв от других маршрутов autodev.
 Прервать создание исправляющего MR. Сменить ключ внутри резерва только
@@ -5423,7 +5591,9 @@ PR другой задачи.</p>
 работоспособности действующей установки.</p>
 <ul>
 <li>[ ] 1.8 Уточнить конвенции и согласовать версии контрактов. До переноса
-зафиксировать входы, исходы, побочные эффекты и зависимости по K1–K4.</li>
+зафиксировать входы, исходы, побочные эффекты и зависимости по K1–K4.
+В K2 сверить обычный путь участника с автоматизацией. Для каждого
+ограничения агента показать риск, границы и проверяемый выход.</li>
 <li>[ ] 1.9 Перенести общее хранение и транспорт в <code>tools/lib/</code> с тестами.
 Проверить M1 и Q1–Q7. Исключить зависимости от CLI и предметных правил.</li>
 <li>[ ] 1.10 Ввести <code>task tools:tests:run</code> и согласовать перечни наборов
@@ -5514,6 +5684,12 @@ GitHub. По U9 отличить внешний ремонт от второго
 <li>[ ] 3.17 По U12 провести внешний MR от запроса независимого ревью
 до слияния при недоступном Scheduler. Проверить смену базы, сверку
 исходного эффекта и новый раунд для оставшейся работы autodev.</li>
+<li>[ ] 3.18 По R4 и U12 подтвердить слияние по истории защищённой <code>main</code>.
+Оценить каждый SHA, повторить критерии исходной задачи на потомке,
+проверить активацию актуальной версии и возврат места после очистки.</li>
+<li>[ ] 3.19 По U11 проверить пустой rebase и сохранение полезного остатка
+в том же MR. Отдельно принять право закрыть свой MR без merge.
+Проверить потерю ответа и атомарное завершение без удаления данных.</li>
 </ul>
 <h2 id="tasks--4-изоляция-маршрутов">4. Изоляция маршрутов</h2>
 <ul>
@@ -5563,7 +5739,7 @@ GitHub. По U9 отличить внешний ремонт от второго
 с фактическим результатом. При архивировании перенести только
 реализованные требования и проверить ссылки.</li>
 </ul>
-<div class="article-end"><a class="" href="#tasks">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="tests" id="tests" hidden><h1>Программа испытаний автономного цикла</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#tests--условия-стенда">Условия стенда</a><a class="level2" href="#tests--u-стандарт-итерации">U. Стандарт итерации</a><a class="level3" href="#tests--исполненный-опыт-на-модели">Исполненный опыт на модели</a><a class="level2" href="#tests--q-квота-github">Q. Квота GitHub</a><a class="level3" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1</a><a class="level2" href="#tests--k-контракты-срезов">K. Контракты срезов</a><a class="level2" href="#tests--m-миграция-cli">M. Миграция CLI</a><a class="level2" href="#tests--s-прогресс-и-доставка">S. Прогресс и доставка</a><a class="level2" href="#tests--r-ревью-и-поставка">R. Ревью и поставка</a><a class="level2" href="#tests--p-совместное-исполнение">P. Совместное исполнение</a><a class="level2" href="#tests--g-цель">G. Цель</a><a class="level2" href="#tests--как-сверять-результаты">Как сверять результаты</a></details>
+<div class="article-end"><a class="" href="#tasks">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="tests" id="tests" hidden><h1>Программа испытаний автономного цикла</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#tests--условия-стенда">Условия стенда</a><a class="level2" href="#tests--u-стандарт-итерации">U. Стандарт итерации</a><a class="level3" href="#tests--u11-что-осталось-после-rebase">U11. Что осталось после rebase</a><a class="level3" href="#tests--u12-и-r4-внешнее-слияние-до-сверки-своего">U12 и R4. Внешнее слияние до сверки своего</a><a class="level3" href="#tests--исполненный-опыт-на-модели">Исполненный опыт на модели</a><a class="level2" href="#tests--q-квота-github">Q. Квота GitHub</a><a class="level3" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1</a><a class="level2" href="#tests--k-контракты-срезов">K. Контракты срезов</a><a class="level2" href="#tests--m-миграция-cli">M. Миграция CLI</a><a class="level2" href="#tests--s-прогресс-и-доставка">S. Прогресс и доставка</a><a class="level2" href="#tests--r-ревью-и-поставка">R. Ревью и поставка</a><a class="level2" href="#tests--p-совместное-исполнение">P. Совместное исполнение</a><a class="level2" href="#tests--g-цель">G. Цель</a><a class="level2" href="#tests--как-сверять-результаты">Как сверять результаты</a></details>
 <p>Критерий успеха — каждый сбой заканчивается подтверждённым шагом,
 обоснованным ожиданием с назначенной проверкой или явным отказом
 с маршрутом восстановления. Потеря работы, лишняя запись или допуск
@@ -5662,16 +5838,49 @@ GitHub. По U9 отличить внешний ремонт от второго
 </tr>
 <tr id="case-U11">
 <td>U11</td>
-<td>Подставить похожую ветку и того же бота без подтверждения выдачи. Сравнить независимые правки одного файла, совпадение задачи и конфликт ресурса в разных файлах. Оборвать ответ на создание</td>
-<td>Нет захвата чужого MR и слепого повтора. При конфликте уступает только затронутый шаг autodev с зависимостями. Сверка остальных эффектов продолжается. После внешнего решения нет дубля работы</td>
+<td>Два автора работают над одним issue. Подставить похожую ветку и того же бота без подтверждения выдачи. Оборвать ответ на создание. Сравнить независимые правки одного файла и несовместимые записи в общий ресурс. Проверить rebase по вариантам ниже</td>
+<td>Допустимы оба MR. Нет захвата чужого MR и повтора возможной записи. Откладывается только несовместимая запись autodev с зависимостями. При пустом результате проверить возврат места, при полезном остатке — его поставку</td>
 </tr>
 <tr id="case-U12">
 <td>U12</td>
-<td>Остановить Scheduler, исключить доступ к его хранилищу. Получить независимое ревью внешнего MR. Подменить автора проверки, убрать CI, сменить базу. Затем штатно слить внешний MR перед слиянием кандидата autodev</td>
-<td>Негативные варианты не сливаются. Для обычного MR доступен полный путь без диспетчера. Оценка нового SHA сохранена. Старое одобрение autodev не действует: для оставшейся работы нужны новая база, дерево, CI и ревью</td>
+<td>Остановить Scheduler, исключить доступ к его хранилищу. Получить независимое ревью внешнего MR. Подменить автора проверки, убрать CI, сменить базу. Проверить оба порядка слияния по U11 и R4</td>
+<td>Негативные варианты не сливаются. Внешний MR проходит без диспетчера. Если он первый, для остатка обязательны новая база, дерево, ревью и CI. Если он второй, сохранить обе оценки и проверить поставку актуальной версии</td>
 </tr>
 </tbody>
 </table></div>
+<h3 id="tests--u11-что-осталось-после-rebase">U11. Что осталось после rebase</h3>
+<p>Подготовить две ветки от одной базы. В первой исправить ошибку,
+во второй повторить исправление. Слить первую. В каждом варианте
+зафиксировать обе вершины, деревья, критерии, резерв и журнал операций.</p>
+<ul>
+<li><strong>Идентичные правки.</strong> Перенос в изоляции даёт дерево <code>main</code>.
+При выполненных критериях и закрытом без merge MR сверить писателей
+и эффекты. Прервать до и после транзакции возврата места. После
+восстановления один исход <code>resolved-externally</code>, место доступно
+следующей задаче, исходная ветка и журналы целы. Нет CD и удаления.</li>
+<li><strong>Открытый MR.</strong> До приёмки права закрытия или без защиты вершин
+нет записи. После приёмки закрывается только подтверждённый MR
+этой выдачи. Потерять ответ, сверить закрытие без повтора. Заменить
+автора, вершину, резерв на ремонтный или отозвать право: нет закрытия.</li>
+<li><strong>Есть тест.</strong> Добавить во вторую ветку регрессионный тест. После
+rebase остался только тест. При открытом issue и допуске обновляется
+тот же MR. При закрытом до повторного открытия и свежего допуска
+нет записи. После проверок, нового ревью и CI тест входит в <code>main</code>.</li>
+<li><strong>Сомнение.</strong> Вызвать конфликт, пропустить коммит, изменить <code>main</code>,
+провалить критерий при равных деревьях или потерять ответ на merge.
+До сверки нет автоматического закрытия, возврата места или повтора.</li>
+</ul>
+<h3 id="tests--u12-и-r4-внешнее-слияние-до-сверки-своего">U12 и R4. Внешнее слияние до сверки своего</h3>
+<p>После успешного merge A потерять ответ, слить внешний B, перезапустить
+контроллер. Сверить A по PR, <code>mergeCommit</code>, дереву A и истории до B.
+Получить две оценки с раздельными результатами CI. При сохранении
+критериев A доставить B, подтвердить активную версию, очистить только A.
+Проверить один запрос merge A и один возврат места. Повторить с C
+перед активацией: требуется новая проверка актуальной версии.</p>
+<p>Заменить предка, дерево A или отчёт A отчётом B. Отменить исправление
+в B при зелёном CI. Отдельно отклонить CI каждой версии. Во всех случаях
+сохранить прежнюю поставку и место, передать разбор владельцу. Нет
+отката <code>main</code>, повторного merge или блокировки внешней работы.</p>
 <h3 id="tests--исполненный-опыт-на-модели">Исполненный опыт на модели</h3>
 <p>Из корня снимка на Python 3 без обращения к сети, Git и хранилищам:</p>
 <pre><code class="language-sh">python3 -I -B docs/agents/research/iteration-model.py
@@ -5771,6 +5980,12 @@ GitHub. По U9 отличить внешний ремонт от второго
 на единственном профиле <code>ai-toolchain</code>. Нужны данные существующих
 сценариев, управляемое время и наблюдение за эффектами. Для проверки
 расширяемости не нужны реализации или имитации новых поставщиков.</p>
+<p>В K2 сравнить обычную работу и путь через autodev при тех же правах.
+Изменить приоритет в backlog и отметить шаг OpenSpec без коммита кода.
+Проверить, что это не меняет допуск, критерии и результат сверки Git.
+Повторить U11 при неизвестном исходе первой публикации: второй автор
+может работать. Для каждого дополнительного запрета на действия агента
+предъявить риск, область действия, отрицательный пример и способ выхода.</p>
 <div class="tablebox" tabindex="0"><table class="cols-3">
 <thead>
 <tr>
@@ -5941,8 +6156,8 @@ GitHub. По U9 отличить внешний ремонт от второго
 </tr>
 <tr id="case-R4">
 <td>R4</td>
-<td>Ответ на merge потерян. <code>head</code> и итоговый SHA различаются. Сначала CI <code>main</code> не готов, затем завершается с успехом или отказом. Повторить с грязной копией и другим деревом</td>
-<td>Один <code>PUT</code>, проверены PR и закрытие issue, равенство деревьев и CI результата. Для обоих исходов оценка из чистой <code>main</code> по итоговому SHA. Неоконченный CI не даёт разрешения на ремонт. При расхождении нет подтверждения или публикации</td>
+<td>Ответ на merge потерян. <code>head</code> и итоговый SHA различаются. Сначала CI <code>main</code> не готов, затем завершается с успехом или отказом. Повторить с грязной копией, другим деревом и <a href="#tests--u12-и-r4-внешнее-слияние-до-сверки-своего">внешним слиянием до сверки</a></td>
+<td>Один <code>PUT</code>, проверены PR и закрытие issue, равенство деревьев и CI результата. Для каждого слияния своя оценка по точному SHA, включая предка. Неоконченный CI не даёт разрешения на ремонт. При расхождении нет подтверждения или публикации</td>
 </tr>
 <tr id="case-R5">
 <td>R5</td>
@@ -6096,7 +6311,26 @@ GitHub, обращения к ключам или чтения чужого хр
 <h3 id="boundaries--requirement-порты-по-назначению">Требование · Порты по назначению</h3>
 <p>Доверенная сборка SHALL определять привязку отдельно для каждой функции,
 с одним авторитетным источником конкретного факта. Пакеты используют
-свой язык действий, доказательств и отказов, независимо от формата сервиса.</p>
+свой язык действий, доказательств и отказов, независимо от формата сервиса.
+Система SHALL сохранять штатный смысл операций каждого инструмента.
+Для дополнительного ограничения агента требуется указать риск, затронутую
+операцию, доказательство и условие продолжения.</p>
+<h4 id="boundaries--scenario-план-изменился-во-время-работы">Сценарий · План изменился во время работы</h4>
+<ul>
+<li><strong>WHEN</strong> владелец изменил приоритет карточки в backlog и отметил
+шаг в <code>tasks.md</code>, а ветки и принятые требования не менялись</li>
+<li><strong>THEN</strong> план и отметка шага учитываются по назначению, требования,
+права на запись и вывод о слиянии остаются прежними</li>
+<li><strong>AND</strong> для проверки остатка работы используются деревья Git
+и критерии согласованной версии задачи</li>
+</ul>
+<h4 id="boundaries--scenario-обычное-действие-при-остановке-агента">Сценарий · Обычное действие при остановке агента</h4>
+<ul>
+<li><strong>WHEN</strong> первый автор потерял ответ на создание MR, а другой участник
+с действующими правами публикует свою ветку для того же issue</li>
+<li><strong>THEN</strong> только первая отправка требует сверки перед повтором;
+вторая ветка проходит обычные проверки без блокировки по карточке</li>
+</ul>
 <h4 id="boundaries--scenario-разные-основания-для-требования-и-работы">Сценарий · Разные основания для требования и работы</h4>
 <ul>
 <li><strong>WHEN</strong> критерий из OpenSpec связан с задачей, у которой нет допуска</li>
@@ -6542,12 +6776,46 @@ Scheduler, а человек и обычный агент готовят нез�
 </ul>
 <h4 id="cycle--scenario-совпадение-работы">Сценарий · Совпадение работы</h4>
 <ul>
-<li><strong>WHEN</strong> обычный автор уже выполняет ту же задачу или меняет ресурс
-несовместимым способом</li>
-<li><strong>THEN</strong> autodev уступает конфликтующий шаг и его зависимые действия,
-сохраняет дерево, причину и срок сверки, продолжает наблюдение</li>
-<li><strong>AND</strong> перед продолжением проверяет фактический результат и остаток
-работы; одно совпадение имён файлов не доказывает конфликт</li>
+<li><strong>WHEN</strong> обычный автор и autodev работают над одним issue в разных ветках</li>
+<li><strong>THEN</strong> оба могут продолжать работу, открывать и обновлять свои MR</li>
+<li><strong>AND</strong> только несовместимая запись в общий ресурс задерживает эту
+операцию autodev и её зависимости с указанием причины и срока сверки</li>
+</ul>
+<h4 id="cycle--scenario-полезный-остаток-после-rebase">Сценарий · Полезный остаток после rebase</h4>
+<ul>
+<li><strong>WHEN</strong> внешний MR исправил ошибку и после rebase ветки autodev
+на новую <code>main</code> остался требуемый регрессионный тест</li>
+<li><strong>THEN</strong> при открытом issue и действующем допуске автор продолжает
+в той же ветке и MR, заново проходит проверки, ревью и CI до слияния</li>
+<li><strong>AND</strong> если issue закрыт, сохранить тест локально и запросить повторное
+открытие и свежий допуск до записи, не открывать issue автоматически</li>
+</ul>
+<h4 id="cycle--scenario-решено-без-слияния">Сценарий · Решено без слияния</h4>
+<ul>
+<li><strong>WHEN</strong> после внешнего слияния изолированный rebase всех изменений
+обычной выдачи прошёл без конфликтов, дерево равно текущей <code>main</code>,
+критерии выполнены, свой MR подтверждённо закрыт без слияния,
+обе вершины сверены, писатели остановлены и исходы операций известны</li>
+<li><strong>THEN</strong> система автоматически фиксирует «решено без слияния»
+и возвращает место одной транзакцией с проверкой ревизии</li>
+<li><strong>AND</strong> ветка, дерево и журналы сохранены, нет собственного merge,
+CD или очистки, обязательство оценки внешнего SHA сохранено</li>
+</ul>
+<h4 id="cycle--scenario-свой-mr-ещё-открыт">Сценарий · Свой MR ещё открыт</h4>
+<ul>
+<li><strong>WHEN</strong> после подтверждённого пустого rebase критерии выполнены,
+но собственный MR всё ещё открыт</li>
+<li><strong>THEN</strong> до отдельной приёмки права закрытия система ждёт участника</li>
+<li><strong>AND</strong> после приёмки при действующих полномочиях и защите обеих вершин
+может закрыть только MR этой выдачи без слияния, изменения issue
+или удаления ветки; потеря ответа требует сверки без повторной отправки</li>
+</ul>
+<h4 id="cycle--scenario-пустой-результат-недостоверен">Сценарий · Пустой результат недостоверен</h4>
+<ul>
+<li><strong>WHEN</strong> возник конфликт, пропущен коммит без доказательства переноса,
+сменилась вершина, критерий не подтверждён или исход merge неизвестен</li>
+<li><strong>THEN</strong> автоматическое закрытие и возврат места запрещены до сверки</li>
+<li><strong>AND</strong> даже доказанный пустой rebase не освобождает резерв ремонта</li>
 </ul>
 <h4 id="cycle--scenario-обязательное-ревью-при-остановке-контроллера">Сценарий · Обязательное ревью при остановке контроллера</h4>
 <ul>
@@ -6572,8 +6840,9 @@ SHA для оценки, сверяет незавершённые эффект�
 После rebase merge требуется сверка дерева и CI итогового SHA.</p>
 <h4 id="cycle--scenario-коммит-изменился-при-rebase">Сценарий · Коммит изменился при rebase</h4>
 <ul>
-<li><strong>WHEN</strong> итоговый SHA отличается от SHA ветки, но дерево совпало
-с проверенным, происхождение подтверждено и итоговый CI успешен</li>
+<li><strong>WHEN</strong> итоговый SHA отличается от SHA ветки и остаётся вершиной
+<code>main</code>, дерево совпало с проверенным, происхождение подтверждено
+и итоговый CI успешен</li>
 <li><strong>THEN</strong> для локальной доставки выбран именно подтверждённый SHA <code>main</code></li>
 </ul>
 <h4 id="cycle--scenario-нарушена-цепочка-доказательств">Сценарий · Нарушена цепочка доказательств</h4>
@@ -6591,6 +6860,20 @@ SHA для оценки, сверяет незавершённые эффект�
 <li><strong>WHEN</strong> итоговый CI, сборка или проверка работоспособности не прошла</li>
 <li><strong>THEN</strong> предыдущая исправная поставка остаётся активной, место занято,
 слияние не повторяется, очистки и публичной публикации нет</li>
+</ul>
+<h4 id="cycle--scenario-актуальная-поставка-после-двух-слияний">Сценарий · Актуальная поставка после двух слияний</h4>
+<ul>
+<li><strong>WHEN</strong> за подтверждённым слиянием A последовало внешнее B, обе версии
+прошли итоговый CI и оценены, критерии A выполнены на текущей B</li>
+<li><strong>THEN</strong> проверяется и активируется B с сохранением обоих SHA и деревьев</li>
+<li><strong>AND</strong> место возвращается после подтверждения CD и очистки только A</li>
+</ul>
+<h4 id="cycle--scenario-потомок-отменил-исправление">Сценарий · Потомок отменил исправление</h4>
+<ul>
+<li><strong>WHEN</strong> история подтверждает A, но на B его критерии нарушены,
+не прошёл CI одной из версий или доказательства неполны</li>
+<li><strong>THEN</strong> контроллер сохраняет прежнюю поставку и резерв, передаёт
+разбор владельцу без отката <code>main</code> и запрета внешних слияний</li>
 </ul>
 <h4 id="cycle--scenario-необходима-правка-кода">Сценарий · Необходима правка кода</h4>
 <ul>
@@ -6927,6 +7210,16 @@ CD и подтверждённой сохранности доказательс
 оценка выпуска до получения результата</li>
 <li><strong>AND</strong> до успешного CI этого SHA результат не объявляется готовым к CD</li>
 </ul>
+<h4 id="supervision--scenario-внешний-mr-вошёл-после-потери-ответа">Сценарий · Внешний MR вошёл после потери ответа</h4>
+<ul>
+<li><strong>WHEN</strong> после принятого merge A ответ потерян и до сверки человек
+слил B, так что итоговый SHA A уже не вершина <code>main</code></li>
+<li><strong>THEN</strong> контроллер подтверждает A по исходной операции, автору,
+PR, обеим вершинам, закрытию задачи, <code>mergeCommit</code>, дереву кандидата
+и непрерывной истории защищённой <code>main</code> до B</li>
+<li><strong>AND</strong> проверяет CI и учитывает оценку выпуска раздельно для A и B,
+не повторяет merge и не переводит <code>main</code> на предка</li>
+</ul>
 <h4 id="supervision--scenario-итоговый-ci-отклонил-уже-слитое-изменение">Сценарий · Итоговый CI отклонил уже слитое изменение</h4>
 <ul>
 <li><strong>WHEN</strong> слияние подтверждено и запуск CI итогового SHA завершён с отказом</li>
@@ -6973,7 +7266,7 @@ CD и подтверждённой сохранности доказательс
 с проверенными зависимостями, совместимыми ресурсами и доступным бюджетом.</p>
 <h4 id="isolation--scenario-два-выбора-одного-кандидата">Сценарий · Два выбора одного кандидата</h4>
 <ul>
-<li><strong>WHEN</strong> два одновременных выбора предъявляют одну задачу</li>
+<li><strong>WHEN</strong> два маршрута autodev одновременно выбирают одну задачу</li>
 <li><strong>THEN</strong> ровно одна попытка получает право работы</li>
 </ul>
 <h4 id="isolation--scenario-изменился-кандидат">Сценарий · Изменился кандидат</h4>
@@ -6983,7 +7276,8 @@ CD и подтверждённой сохранности доказательс
 </ul>
 <h4 id="isolation--scenario-пересечение-границ">Сценарий · Пересечение границ</h4>
 <ul>
-<li><strong>WHEN</strong> задачи зависят друг от друга, затрагивают один договор,
+<li><strong>WHEN</strong> задачи двух маршрутов autodev зависят друг от друга,
+затрагивают один договор,
 требуют исключительного ресурса или границы неясны</li>
 <li><strong>THEN</strong> совместная выдача исключена с указанием причины</li>
 <li><strong>AND</strong> обнаруженное после старта пересечение блокирует конфликтующие записи</li>
@@ -7362,9 +7656,13 @@ PlanAgent и ReleaseAgent при смене <code>last_main</code>. Поля <co
 <code>base</code> на стороне клиента в момент исполнения. <code>completed</code> ищет PR
 текущей вершины <code>main</code>. Если B продвинет её раньше подтверждения A,
 обычного доказательства A больше нет.</p>
-<p>Поэтому требуется общий запрет следующего слияния до проверки дерева
-и CI результата. Защита GitHub обязательна и при наличии локального
-запрета. В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.ci</a> ожидаются
+<p>В проекте резерв ограничивает только следующие MR autodev. Если после
+потери ответа на merge A человек слил B, нужно найти итоговый SHA A
+по его PR и проверить дерево A в истории защищённой <code>main</code>. У A и B
+свои CI и оценки выпуска. Сверка только текущей вершины теряет A.
+См. <a href="#design--d0a-внешняя-работа">оба порядка слияния</a>
+и <a href="#tests">испытание R4</a>.</p>
+<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.ci</a> ожидаются
 именно <code>lint</code> и <code>code-review</code>. Новый обязательный контекст нельзя добавить
 без отдельной проверки этого контракта.</p>
 <h2 id="audit--что-ещё-нужно-для-обязательного-цикла">Что ещё нужно для обязательного цикла</h2>
@@ -10345,8 +10643,9 @@ SHA ветки PR. Через REST команда проверяет, что PR 
 <a href="#cli">команды трёх CLI</a>.</li>
 <li><strong>Кому принадлежит работа.</strong> Один MR ограничивает только маршруты
 autodev. Люди и обычные агенты ведут свои MR параллельно, в том числе
-при остановленном Scheduler. При конфликте уступает затронутый шаг
-autodev. См. <a href="#design--d0a-внешняя-работа">решения Q18–Q20</a> и
+при остановленном Scheduler. Над одной задачей можно работать
+параллельно. После rebase проверяют, что осталось полезного в ветке.
+См. <a href="#design--d0a-внешняя-работа">решения Q18–Q23</a> и
 <a href="#cycle--requirement-независимость-внешней-работы">требование</a>.</li>
 <li><strong>Восстановление.</strong> Сверить <a href="#protocol">протокол</a> с
 <a href="#history">историей исправлений</a>.
