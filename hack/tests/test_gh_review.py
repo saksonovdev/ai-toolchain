@@ -360,6 +360,26 @@ class TestReview(unittest.TestCase):
         self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
         self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 3))
 
+    def check_stale_review_with_changes_requested(self):
+        self.api.reviews.append(dict(id=300, commit_id=HEAD, state="CHANGES_REQUESTED",
+                                     user=dict(id=99, login="owner", type="User"), body="Переделай"))
+        with gh_review.locked(self.api) as journal:
+            gh_review.recover(self.api, journal, journal.latest(3), self.api.pr, workspace=True)
+        self.assertEqual(self.status(), "failure")
+        self.assertEqual(self.api.writes[2:], [("PATCH", RUNS + "/100")])
+        self.assertEqual(self.api.runs[0]["conclusion"], "failure")
+        self.assertEqual((len(self.api.runs), len(self.api.reviews)), (1, 2))
+
+    def test_changed_base_with_changes_requested_finishes_failure(self):
+        self.refused()
+        self.api.main_sha = "c" * 40
+        self.check_stale_review_with_changes_requested()
+
+    def test_changed_head_with_changes_requested_finishes_failure(self):
+        self.refused()
+        self.api.pr["head"]["sha"] = "c" * 40
+        self.check_stale_review_with_changes_requested()
+
     def test_old_journal_in_progress_never_repeats_patch(self):
         """Старый журнал: итог сохранён, PATCH не подтверждён. Повтор запрещён."""
         self.api.lose = RUNS + "/100"
@@ -415,8 +435,9 @@ class TestReview(unittest.TestCase):
     def test_finishing_requires_running_check(self):
         """Подготовленный итог завершаем только пока запуск выполняется."""
         self.refused()
-        self.api.runs[0].update(status="completed", conclusion="failure")
+        self.api.runs[0].update(status="completed", conclusion="success")
         with gh_review.locked(self.api) as journal:
+            self.assertEqual(journal.latest(3)["conclusion"], "success")
             self.assertRaisesRegex(Failure, "Не совпадают запуск", gh_review.recover,
                                     self.api, journal, journal.latest(3), self.api.pr, workspace=True)
             self.assertEqual(journal.latest(3)["status"], "finishing")
