@@ -53,6 +53,39 @@ def main(argv):
     return gh_runtime.guarded(invoke, argv)
 
 
+PRIMARY = "primary"
+MAINTENANCE = "maintenance"
+
+
+def dispatch(lane):
+    require(lane in (PRIMARY, MAINTENANCE), "Выберите primary или maintenance.")
+    return Store("github-dispatch" if lane == PRIMARY else "github-dispatch-maintenance")
+
+
+def route(issue):
+    return MAINTENANCE if "agent:maintenance" in gh_issues.label_names(issue["labels"]) else PRIMARY
+
+
+def other(lane):
+    return PRIMARY if lane == MAINTENANCE else MAINTENANCE
+
+
+def current_attempt(repo_id, issue):
+    rows = [read_state(dispatch(lane), repo_id)[0] for lane in (PRIMARY, MAINTENANCE)]
+    matches = [row for row in rows if row and row["issue"] == issue]
+    require(len(matches) == 1, "Сверьте номер задачи в обеих очередях.")
+    return matches[0]
+
+
+def check_journals(state=None):
+    if state is None:
+        state, _ = Store("workspace").snapshot()
+    if state and "MaintenanceScheduler" in state:
+        require(all(store.snapshot()[1] is not None for store in (
+            dispatch(PRIMARY), dispatch(MAINTENANCE), Store("github-main-update"))),
+            "Утрачен журнал очереди или обновления main. Сверьте обе попытки.")
+
+
 def read_state(store, repo_id):
     state, previous = store.snapshot()
     if state is None:
@@ -61,7 +94,9 @@ def read_state(store, repo_id):
             "Журнал относится к другой привязке GitHub. Проверьте его вручную.")
     if state == {"status": "idle", "repo_id": repo_id}:
         return None, previous
-    require(set(state) - {"retry", "issue_id"} == {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+    required = {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
+    require(dispatch(state.get("lane", PRIMARY)).parts == store.parts
+            and set(state) - {"retry", "issue_id", "lane"} == required
             and ("issue_id" not in state or number(state["issue_id"]))
             and state.get("retry", True) is True
             and state["status"] == "pending"
@@ -135,14 +170,17 @@ def verify_checkouts(api):
     return {"status": "clean", "repo_id": api.repo_id, "sha": sha}
 
 
-def select(api):
+def select(api, lane=PRIMARY):
     queue = gh_issues.run(api, "queue", {})
-    numbers = sorted(number(row["number"]) for row in queue)
+    peer = read_state(dispatch(other(lane)), api.repo_id)[0]
+    numbers = sorted(number(row["number"]) for row in queue if route(row) == lane
+                     and (not peer or row["number"] != peer["issue"]))
     require(len(numbers) == len(set(numbers)))
     for n in numbers:
         view = gh_issues.run(api, "issue", {"issue": n})
         admission = view["admission"]
-        if admission["paused"] or not admission["fresh"] or view["linked"]:
+        if (route(view["issue"]) != lane or admission["paused"] or not admission["fresh"]
+                or admission.get("pause_at") and not admission["fresh_resume"] or view["linked"]):
             continue
         require(number(view["repo_id"]) == api.repo_id and number(view["issue"]["number"]) == n
                 and hex_id(view["snapshot"], 64))
@@ -221,11 +259,11 @@ def completed(api, state, issue_id):
     return target
 
 
-def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None):
+def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None, lane=PRIMARY):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
-    store = Store("github-dispatch")
+    store = dispatch(lane)
     idle = {"status": "idle", "repo_id": api.repo_id}
     if command == "attempt-status":
         return read_state(store, api.repo_id)[0] or idle
@@ -247,7 +285,7 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
             require(not pending, PENDING)
             if command == "implement-issue":
                 base = clean_main(api)
-            selected, issue_id = select(api)
+            selected, issue_id = select(api, lane)
         if not selected:
             return {**idle, "status": "empty"}
         if command == "select-issue":
@@ -257,7 +295,14 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
                  "attempt": secrets.token_hex(16)}
         if confirm_result:
             state["issue_id"] = issue_id
-        save(store, lock, previous, state)
+        if lane == MAINTENANCE:
+            state["lane"] = lane
+        # Обе очереди могли выбрать один номер до изменения метки.
+        with Store("github-reservation").locked():
+            check_journals()
+            peer = read_state(dispatch(other(lane)), api.repo_id)[0]
+            require(not peer or peer["issue"] != state["issue"], PENDING)
+            save(store, lock, previous, state)
         try:
             saved, previous = read_state(store, api.repo_id)
             require(saved == state)

@@ -184,15 +184,50 @@ class DispatchTests(unittest.TestCase):
             if command == "queue":
                 with self.assertRaises(Failure):
                     self.invoke(SELECT)
-                return [{"number": i} for i in (9, 7, 3)]
+                return [{"number": i, "labels": []} for i in (9, 7, 3)]
             n = data["issue"]
             seen.append(n)
-            return {"repo_id": 10, "issue": {"number": n, "id": 70}, "snapshot": "e" * 64,
+            return {"repo_id": 10, "issue": {"number": n, "id": 70, "labels": []}, "snapshot": "e" * 64,
                     "admission": {"paused": n == 3, "fresh": ["rocket"]}, "linked": []}
 
         with patch.object(gh.gh_issues, "run", side_effect=inspect):
             self.assertEqual(self.invoke(SELECT)["issue"], 7)
         self.assertEqual(seen, [3, 7])
+
+    def test_independent_dispatch_and_route_change(self):
+        issues = {n: dict(number=n, id=100 + n, labels=[]) for n in (7, 8)}
+        label = {"name": "agent:maintenance"}
+        issues[8]["labels"].append(label)
+        status = dict(fresh=["rocket"], paused=False, pause_at=None)
+        launches = []
+
+        def inspect(api, command, data):
+            if command == "queue":
+                return list(issues.values())
+            return dict(repo_id=10, issue=issues[data["issue"]], admission=status,
+                        linked=[], snapshot="e" * 64)
+
+        def run(lane):
+            return gh.handle(self.api, "implement-issue", {}, lane=lane, launch=launch)
+
+        def launch(active):
+            launches.append(active)
+            if active["issue"] == 7:
+                # Основная выдача всё ещё удерживает свою блокировку.
+                issues[7]["labels"].append(label)
+                self.assertRaises(Failure, run, gh.MAINTENANCE)
+            raise TimeoutError
+
+        with patch.object(gh.gh_issues, "run", side_effect=inspect):
+            for change in (dict(fresh=[]), dict(paused=True), dict(pause_at="now", fresh_resume=[])):
+                with patch.dict(status, change):
+                    self.assertEqual(run(gh.MAINTENANCE)["status"], "empty")
+            self.assertRaises(Failure, run, gh.PRIMARY)
+            self.assertEqual([a["issue"] for a in launches], [7, 8])
+            for lane, row in zip((gh.PRIMARY, gh.MAINTENANCE), launches):
+                self.assertRaises(Failure, run, lane)
+                self.assertEqual(gh.current_attempt(10, row["issue"]), row)
+            self.assertEqual(len(launches), 2)
 
     def test_no_launch_on_uncertain_queue_or_unsafe_base(self):
         for key in self.local:

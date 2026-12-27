@@ -21,7 +21,7 @@ from test_gh_review import BASE, DATA, HEAD, Fixture
 
 TIP = "c" * 40
 TREE = "d" * 40
-ISSUE = dict(number=7, id=77, title="Проверка", body="Цель", state="open", assignees=[])
+ISSUE = dict(number=7, id=77, title="Проверка", body="Цель", state="open", assignees=[], labels=[])
 ATTEMPT = dict(status="pending", repo_id=11, issue=7, issue_id=77, attempt="a" * 32,
                snapshot="b" * 64, base_sha=BASE)
 
@@ -47,7 +47,7 @@ class Reconciliation(unittest.TestCase):
         self.api.pr.update(id=30, node_id="PR", user=self.api.bots["develop"],
                            title="Тема", body="Closes #7")
         self.api.pr["head"]["ref"] = "ai/7"
-        self.view = dict(issue=dict(ISSUE), snapshot=ATTEMPT["snapshot"], linked=[], pulls=[],
+        self.view = dict(issue=dict(ISSUE), snapshot=ATTEMPT["snapshot"], linked=[], pulls=[], workspace_base=BASE,
                          history=[], actors={}, repo_id=11, admission=dict(fresh=["rocket"],
                          paused=False, pause_at=None, fresh_resume=[]))
         self.store = rc.Store("github-dispatch")
@@ -118,6 +118,81 @@ class Reconciliation(unittest.TestCase):
                 self.assertRaises(rc.Failure, rc.admitted, view, ops.state)
             self.assertRaises(rc.Failure, rc.admitted, dict(self.view, issue=dict(ISSUE, body="Другое")), ops.state)
 
+    def test_route_changed_before_write(self):
+        switched = dict(self.view, issue=dict(ISSUE, labels=[{"name": "agent:maintenance"}]))
+        self.replace(rc, "read_view").side_effect = [self.view, switched]
+        data = dict(issue=7, source="queue", cleared=True, generation=ATTEMPT["attempt"],
+                    snapshot=ATTEMPT["snapshot"])
+        with rc.directory(self.target), self.assertRaisesRegex(rc.Failure, "Маршрут"):
+            rc.guarded_write(self.api, "assign", data, lambda api, *_: api.before_write())
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+            self.assertEqual(ops.state["done"], [])
+
+    def test_maintenance_write_and_recovery_use_own_dispatch(self):
+        other = dict(ATTEMPT, issue=8, issue_id=88, attempt="f" * 32)
+        active = dict(ATTEMPT, lane="maintenance")
+        with self.store.locked() as lock:
+            rc.flow.save(self.store, lock, self.store.snapshot()[1], other)
+        store = rc.flow.dispatch("maintenance")
+        with store.locked() as lock:
+            rc.flow.save(store, lock, None, active)
+        issue = dict(ISSUE, labels=[{"name": "agent:maintenance"}])
+        self.view["issue"] = issue
+        view = self.replace(rc, "read_view")
+        view.return_value = self.view
+        data = dict(issue=7, source="queue", cleared=True, generation=active["attempt"],
+                    snapshot=active["snapshot"])
+        calls = []
+
+        def lost(api, command, payload):
+            api.before_write()
+            calls.append(command)
+            raise rc.Failure("Нет ответа")
+
+        with self.store.locked(), rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.initialize, active, issue, True)
+            Path(".local/config/github-operations/manifest.json").unlink()
+            rc.initialize(active, issue, False)
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "assign",
+                              dict(data, generation=other["attempt"]), lost)
+            self.assertRaisesRegex(rc.Failure, "Нет ответа", rc.guarded_write, self.api, "assign", data, lost)
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "assign", data, lost)
+        self.assertEqual(calls, ["assign"])
+        with rc.locked(active, {}) as ops:
+            self.assertEqual(ops.state["intent"]["expected"]["command"], "assign")
+        self.assertEqual(rc.flow.current_attempt(11, 8), other)
+
+    def test_base_changed_before_write(self):
+        self.replace(rc, "read_view").side_effect = [self.view, dict(self.view, workspace_base=TIP)]
+        data = dict(issue=7, source="queue", cleared=True, generation=ATTEMPT["attempt"],
+                    snapshot=ATTEMPT["snapshot"])
+        with rc.directory(self.target), self.assertRaises(rc.Failure):
+            rc.guarded_write(self.api, "assign", data, lambda api, *_: api.before_write())
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+
+    def test_merge_reservation_survives_restart_and_lost_reply(self):
+        base = self.replace(rc.flow, "protected_main")
+        base.return_value = BASE
+        self.replace(rc.flow, "verify_checkout")
+        first = dict(pr=3, sha=HEAD, base_sha=BASE)
+        second = dict(pr=4, sha=TREE, base_sha=BASE)
+        peer = dict(ATTEMPT, issue=8, attempt="f" * 32, lane="maintenance")
+        store = rc.flow.dispatch("maintenance")
+        with store.locked() as lock:
+            rc.flow.save(store, lock, None, peer)
+        rc.reserve_merge(self.api, ATTEMPT, first)
+        # Новый процесс видит прежнее намерение даже после продвижения main.
+        base.return_value = TIP
+        self.assertRaises(rc.Failure, rc.reserve_merge, self.api, peer, dict(second, base_sha=TIP))
+        self.assertRaises(rc.Failure, rc.finish_merge, peer, second)
+        rc.finish_merge(ATTEMPT, first)
+        self.assertRaises(rc.Failure, rc.reserve_merge, self.api, peer, second)
+        rc.reserve_merge(self.api, peer, dict(second, base_sha=TIP))
+        for row in (ATTEMPT, peer):
+            self.assertEqual(rc.flow.current_attempt(11, row["issue"]), row)
+
     def test_lost_pr_then_request_then_new_base(self):
         pr = self.api.pr
         self.view.update(linked=[3], pulls=[dict(pr=pr, sha=HEAD, base_sha=BASE, reviews=[])])
@@ -145,6 +220,10 @@ class Reconciliation(unittest.TestCase):
             self.assertEqual(choose(), "independent-review")
             self.view["pulls"][0]["base_sha"] = pr["base"]["sha"] = TIP
             self.assertEqual(choose(), "request-review")
+            ops.begin(dict(command="request-review", parent=HEAD, sha=HEAD, pr=3, base_sha=TIP))
+            ops.confirm()
+            with patch.object(journal, "latest", return_value=dict(head=HEAD, base=BASE, status="success")):
+                self.assertEqual(choose(), "independent-review")
             self.api.pages.return_value = [pr, pr]
             self.assertRaises(rc.Failure, choose)
         self.assertFalse(self.api.writes)

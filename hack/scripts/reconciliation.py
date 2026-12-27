@@ -49,6 +49,7 @@ def initialize(attempt, issue, reuse):
     with store.locked() as lock:
         old, previous = store.snapshot()
         require(old is None or reuse and old["issue_id"] == issue["id"]
+                and old.get("lane", flow.PRIMARY) == attempt.get("lane", flow.PRIMARY)
                 and not old["done"] and not old["intent"], UNKNOWN)
         flow.save(store, lock, previous, {**attempt, "goal": goal(issue), "intent": None,
                                          "done": [], "generation": attempt["attempt"]})
@@ -105,13 +106,15 @@ def locked(attempt, cfg):
         with store.locked() as lock:
             with directory(ROOT):
                 require(gh_runtime.current() == cfg and
-                        flow.read_state(Store("github-dispatch"), attempt["repo_id"])[0] == attempt, STALE)
+                        flow.current_attempt(attempt["repo_id"], attempt["issue"]) == attempt, STALE)
             yield Operations(store, lock, attempt)
 
 
 def admitted(view, state):
     status = view["admission"]
     issue = view["issue"]
+    require(flow.route(issue) == state.get("lane", flow.PRIMARY),
+            "Маршрут изменился. Сверьте обе очереди до продолжения.")
     require(view["repo_id"] == state["repo_id"] and issue["id"] == state["issue_id"]
             and issue["number"] == state["issue"] and issue["state"] == "open"
             and goal(issue) == state["goal"] and status["paused"] is False
@@ -140,9 +143,42 @@ def read_view(issue):
     # У commit нет токена, у ревьюера нет Issues: read. Отдельный процесс
     # выполняет только штатное чтение issue и не передаёт учётные данные.
     result = subprocess.run(["/bin/sh", str(ROOT / "hack/scripts/gh-cli.sh"), "issue"],
-                            input=json.dumps({"issue": issue}).encode(), stdout=subprocess.PIPE)
+                            input=json.dumps({"issue": issue, "workspace_base": True}).encode(), stdout=subprocess.PIPE)
     require(result.returncode == 0, "Не удалось обновить снимок issue.")
-    return json.loads(result.stdout)
+    view = json.loads(result.stdout)
+    flow.verify_checkout(gh_pr.sha(view["workspace_base"]), ROOT)
+    return view
+
+
+def merge_owner(attempt, effect):
+    return {key: attempt[key] for key in ("repo_id", "issue", "attempt")} | {
+        key: effect[key] for key in ("pr", "sha", "base_sha")}
+
+
+def reserve_merge(api, attempt, effect):
+    # Вызывается в доверенной main непосредственно перед PUT. Запись
+    # переживает выход CLI и защищает также последующий fast-forward.
+    store = Store("github-main-update")
+    with store.locked() as lock:
+        flow.check_journals()
+        owner, previous = store.snapshot()
+        require(owner is None or owner == {"idle": True},
+                "Сначала сверьте предыдущее слияние и обновление main.")
+        require(flow.protected_main(api) == effect["base_sha"], STALE)
+        flow.verify_checkout(effect["base_sha"], ROOT)
+        flow.save(store, lock, previous, merge_owner(attempt, effect))
+
+
+def finish_merge(attempt, effect):
+    store = Store("github-main-update")
+    with store.locked() as lock:
+        flow.check_journals()
+        owner, previous = store.snapshot()
+        # У прежней одиночной выдачи могло ещё не быть общей записи.
+        if owner is None or owner == {"idle": True}:
+            return
+        require(owner == merge_owner(attempt, effect), UNKNOWN)
+        flow.save(store, lock, previous, {"idle": True})
 
 
 def guarded_write(api, command, data, run):
@@ -157,7 +193,8 @@ def guarded_write(api, command, data, run):
         require("generation" not in data and Store("github-operations").snapshot()[0] is None, STALE)
         return run(api, command, data)
     with directory(ROOT):
-        attempt = flow.read_state(Store("github-dispatch"), api.repo_id)[0]
+        flow.check_journals()
+        attempt = flow.current_attempt(api.repo_id, data["issue"])
         cfg = gh_runtime.current()
     require(attempt and Path.cwd() == TREES / f"ai-{attempt['issue']}", STALE)
     with locked(attempt, cfg) as ops:
@@ -212,15 +249,23 @@ def guarded_write(api, command, data, run):
         def before_write():
             fresh = read_view(attempt["issue"])
             admitted(fresh, ops.state)
+            require(fresh["workspace_base"] == view["workspace_base"], STALE)
+            if view["pulls"] and command not in ("commit", "push") and not ops.state["intent"]:
+                require(view["workspace_base"] == data["base_sha"],
+                        "Обновите ветку и проверьте diff на актуальной базе.")
             with directory(ROOT):
+                flow.check_journals()
                 require(gh_runtime.current() == cfg and
-                        flow.read_state(Store("github-dispatch"), api.repo_id)[0] == attempt, STALE)
+                        flow.current_attempt(api.repo_id, attempt["issue"]) == attempt, STALE)
             require(_git("rev-parse", "HEAD") == intent["parent"] and
                     _git("symbolic-ref", "HEAD") == f"refs/heads/{branch}" and gh_runtime.current() == cfg, STALE)
             if ops.state["intent"] is None:
                 require(fresh["snapshot"] == view["snapshot"], STALE)
                 if command == "review":
                     intent["review_attempt"] = api.review_attempt
+                if command == "merge":
+                    with directory(ROOT):
+                        reserve_merge(api, attempt, intent)
                 ops.begin(intent)
             else:
                 require(ops.state["intent"]["expected"] == intent and
@@ -321,6 +366,8 @@ def confirm_merge(api, state, issue_id):
             require(flow.clean_main(api) == tip and flow.completed(api, state, issue_id) == target, STALE)
         if row:
             ops.confirm(pr=target, merge_commit_sha=tip)
+        with directory(ROOT):
+            finish_merge(state, effect)
     return target
 
 
@@ -585,7 +632,7 @@ def resume(api, attempt, cfg, base, oc):
 
 
 def reconcile(api, attempt, cfg, base, oc):
-    store = Store("github-dispatch")
+    store = flow.dispatch(attempt.get("lane", flow.PRIMARY))
     with store.locked() as lock:
         current, previous = flow.read_state(store, api.repo_id)
         require(current == attempt and "issue_id" in attempt and not cfg.get("approvers"), STALE)
