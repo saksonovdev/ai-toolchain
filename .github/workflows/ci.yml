@@ -36,12 +36,23 @@ jobs:
 
       - name: Выполнить все тесты, включая проверки macOS
         shell: bash
+        env:
+          NO_COLOR: '1'
         run: |
           task --version
-          python3 -B -m unittest discover -s hack/tests -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
-          # unittest сообщает о пропусках в подробном выводе и итоговой строке.
-          grep -Ex 'Ran [1-9][0-9]* tests? in .*' "$RUNNER_TEMP/tests.log"
-          tail -1 "$RUNNER_TEMP/tests.log" | grep -Fx OK
+          log="$RUNNER_TEMP/tests.log"
+          status=0
+          python3 -B -m unittest discover -s hack/tests -v 2>&1 | tee "$log" || status=$?
+          # Показываем результат и имена тестов без содержимого исключений.
+          awk '/^Ran [0-9]+ tests? in / || /^OK/ || /^FAILED/ || / \.\.\. skipped / {
+                 print "    " $0
+               }
+               /^(ERROR|FAIL): [a-zA-Z0-9_]+ / {
+                 print "::error::" $1 " " $2 > "/dev/stderr"
+               }' "$log" >> "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0
+          grep -Ex 'Ran [1-9][0-9]* tests? in .*' "$log"
+          tail -1 "$log" | grep -Fx OK
 
   lint:
     needs: tests
