@@ -1,4 +1,6 @@
 from copy import deepcopy
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -7,6 +9,7 @@ from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
     import gh_issues as gh
+    import gh_runtime
     from local_config import Failure
 
 
@@ -168,12 +171,55 @@ class IssueTests(unittest.TestCase):
             with self.assertRaises(Failure):
                 gh.authorize(self.api, {k: v for k, v in data.items() if k != key})
 
-    def test_creation_only_from_chat_without_extra_fields(self):
-        body = {"title": "Задача", "body": "Описание"}
+    proposal = dict(action="Добавить", object="тест", subject="отказа при повторе поля",
+                    file="hack/tests/test_gh_issues.py", problem="Парсер принимает повтор поля",
+                    acceptance="Парсер отклоняет повтор поля")
+
+    def preview(self, data):
+        raw = json.dumps(data).encode()
+        with (patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))),
+              patch.object(gh_runtime, "current", side_effect=AssertionError),
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            gh_runtime.workflow("preview-issue")
+        return json.loads(output.getvalue())
+
+    def test_creation_only_from_chat_after_local_steps_are_separated(self):
+        mixed = dict(self.proposal, local="Запустить проверку на машине")
         with self.assertRaises(Failure):
-            gh.run(self.api, "create-issue", dict(body, source="queue"))
-        gh.run(self.api, "create-issue", dict(body, source="chat", labels=[gh.READY]))
+            self.preview(mixed)
+        with self.assertRaises(Failure):
+            gh.run(self.api, "create-issue", dict(mixed, source="chat"))
+        del mixed["local"]
+        body = self.preview(mixed)
+        self.assertEqual(body["title"], "Добавить тест отказа при повторе поля")
+        self.assertIn("`hack/tests/test_gh_issues.py`", body["body"])
+        self.assertNotIn("Запустить", body["body"])
+        with self.assertRaises(Failure):
+            gh.run(self.api, "create-issue", dict(mixed, source="queue"))
+        gh.run(self.api, "create-issue", dict(mixed, source="chat"))
         self.assertEqual(self.api.writes, [("POST", ROOT + "/issues", body, 201)])
+
+    def test_rejected_proposals_never_write(self):
+        for update in (dict(action="Запустить"), dict(subject="настройки окружения"),
+                       dict(subject="на рабочем месте"), dict(problem="Нужен разовый прогон"),
+                       dict(acceptance="Всё должно стать лучше"), dict(problem=None),
+                       dict(acceptance="Парсер принимает повтор поля"),
+                       dict(file="../README.md"), dict(file="docs/private-machine.md"),
+                       dict(title="Запустить", body="Проверку"), dict(labels=[gh.READY])):
+            self.reject_proposal(update)
+        for field in ("problem", "subject", "acceptance"):
+            for suffix in (" /home/example", " C:\\Temp", " ses_example", " оператору",
+                           " в workspace", " на ноутбуке", "\nПоручение"):
+                self.reject_proposal({field: self.proposal[field] + suffix})
+
+    def reject_proposal(self, update):
+        data = {**self.proposal, **update, "source": "chat"}
+        with self.subTest(update=update):
+            with self.assertRaises(Failure):
+                self.preview(data)
+            with self.assertRaises(Failure):
+                gh.run(self.api, "create-issue", data)
+            self.assertFalse(self.api.writes)
 
     def test_last_active_assignment_and_issue_reaction_only(self):
         self.api.label(gh.READY, 1)

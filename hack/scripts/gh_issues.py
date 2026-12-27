@@ -7,7 +7,7 @@ import re
 from urllib.parse import quote
 
 from gh_api import Forbidden, Rejected
-from local_config import Failure
+from local_config import Failure, git
 
 
 READY = "agent:ready"
@@ -33,6 +33,45 @@ query($owner:String!, $repo:String!, $number:Int!) {
 def require(ok, message="Неполные данные GitHub. Проверьте историю и права доступа."):
     if not ok:
         raise Failure(message)
+
+
+ISSUE_ACTIONS = ("Исправить", "Добавить", "Обновить", "Удалить", "Уточнить")
+ISSUE_OBJECTS = ("код", "тест", "пример", "главу", "требование", "инструкцию", "проверку")
+PRIVATE_OR_OPERATIONAL = re.compile(
+    r"оператор|администратор|рабоч(?:ее|его|ем) мест|машин|ноутбук|компьютер|локальн|"
+    r"каталог|папк|окружени|сесси|сеанс|worktree|workspace|session|localhost|"
+    r"\b(?:запус|прогон|перенес|перенос|настро|установ|выполн|проверь|"
+    r"проверить|разов|попроб|возможн|неясн|уточнить позже|todo|tbd|run|setup|install)|"
+    r"\b(?:ses|sid)[ -]|[a-z0-9]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-|\d{5,}", re.I)
+
+
+def proposal(data):
+    """Собираем только публичные поля. Смысл и самостоятельность PR проверяет агент."""
+    error = "Уточните изменение проекта и результат PR. Исключите сведения о рабочем месте."
+    fields = {"action", "object", "subject", "problem", "acceptance", "file"}
+    require(isinstance(data, dict) and fields <= data.keys() <= fields | {"source"}, error)
+    require(data["action"] in ISSUE_ACTIONS and data["object"] in ISSUE_OBJECTS, error)
+    for key in ("subject", "problem", "acceptance"):
+        value = data[key]
+        require(isinstance(value, str) and value == value.strip()
+                and re.fullmatch(r"[А-Яа-яЁёA-Za-z0-9 ,«»()-]{5,240}", value)
+                and not PRIVATE_OR_OPERATIONAL.search(value)
+                and len(re.findall(r"\b[А-Яа-яЁё]{2,}\b", value)) >= (1 if key == "subject" else 3),
+                error)
+    require(data["problem"].casefold() != data["acceptance"].casefold()
+            and re.search(r"\b(?:возвращает|отклоняет|принимает|показывает|содержит|"
+                          r"сохраняет|проходит|завершается|выводит|описывает|объясняет)\b",
+                          data["acceptance"], re.I), error)
+    title = f'{data["action"]} {data["object"]} {data["subject"]}'
+    require(len(title) <= 150, error)
+    path = data["file"]
+    require(isinstance(path, str) and re.fullmatch(r"[a-zA-Z0-9_./-]{1,240}", path)
+            and not {"", ".", ".."}.intersection(path.split("/")), error)
+    files = git("ls-tree", "-r", "-z", "--name-only", "HEAD")
+    require(files.returncode == 0 and path.encode() in files.stdout.split(b"\0"), error)
+    body = (f'## Проблема\n\n{data["problem"]}.\n\n## Изменение\n\n{title}.\n\n'
+            f'Связанный файл: `{path}`.\n\n## Приёмка\n\n{data["acceptance"]}.')
+    return {"title": title, "body": body}
 
 
 def number(value):
@@ -334,7 +373,7 @@ def run(api, command, data):
             return inspect_issue(api, data)
         if command == "create-issue":
             require(data["source"] == "chat", "Для создания issue нужно поручение владельца в текущем чате.")
-            payload = {key: text(data[key]) for key in ("title", "body")}
+            payload = proposal(data)
             return api.send("POST", root, payload, expected=201)
         if command in ("pause", "resume"):
             n = number(data["issue"])

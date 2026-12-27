@@ -44,7 +44,7 @@ MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
 REVIEW_WRITE = {"checks": "write"}
 WORKFLOWS_WRITE = {"workflows": "write"}
 RELEASE = ("release-check", "release-prepare", "release-publish")
-WORKFLOW = (*RELEASE, "approvers", "queue", "issue", "create-issue", "pause", "resume",
+WORKFLOW = (*RELEASE, "approvers", "queue", "issue", "preview-issue", "create-issue", "pause", "resume",
             "assign", "commit", "push", "pr", "request-review", "review", "issue-resolve-thread", "merge")
 REPO_ENV = "GH_APPS_REPOSITORY"
 WORKSTATION_ENV = "GH_APPS_WORKSTATION"
@@ -943,6 +943,10 @@ def workflow(command):
         return
     if "approvers" in data or "permissions" in data:
         raise Failure("Настраивайте права допуска только через gh:approvers:configure.")
+    if command == "preview-issue":
+        from gh_issues import proposal
+        print(json.dumps(proposal(data), ensure_ascii=False))
+        return
     cfg = current()
     record = binding(cfg)
     if not record:
@@ -1001,7 +1005,7 @@ def main(argv):
 
 
 def invoke(command):
-    if sys.platform != "darwin" and command != "commit":
+    if sys.platform != "darwin" and command not in ("commit", "preview-issue"):
         raise Failure("Для этих команд нужен macOS Keychain.")
     if command == "connect-apps":
         connect_apps()
