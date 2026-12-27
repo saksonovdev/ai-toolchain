@@ -259,7 +259,8 @@ def completed(api, state, issue_id):
     return target
 
 
-def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None, lane=PRIMARY):
+def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None,
+           lane=PRIMARY, preflight=None):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
@@ -297,6 +298,9 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
             state["issue_id"] = issue_id
         if lane == MAINTENANCE:
             state["lane"] = lane
+        # Отказ до резервирования сохраняет прежний idle или подтверждённый retry.
+        if preflight:
+            launch = preflight(state)
         # Обе очереди могли выбрать один номер до изменения метки.
         with Store("github-reservation").locked():
             check_journals()

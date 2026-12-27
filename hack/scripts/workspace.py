@@ -128,8 +128,10 @@ def oc(method, path, body=None):
 
 
 def check_session(role, item):
-    require(item["title"] == "ai-toolchain · " + role and item["location"]["directory"] == str(ROOT)
-            and re.fullmatch(r"ses_[A-Za-z0-9]+", item["id"]) and not item["time"].get("archived"),
+    require(isinstance(item, dict) and item.get("title") == "ai-toolchain · " + role
+            and isinstance(item.get("location"), dict) and item["location"].get("directory") == str(ROOT)
+            and isinstance(item.get("id"), str) and re.fullmatch(r"ses_[A-Za-z0-9]+", item["id"])
+            and isinstance(item.get("time"), dict) and not item["time"].get("archived"),
             "Сверьте имя, каталог и состояние сессии " + role)
     return item["id"]
 
@@ -511,6 +513,8 @@ def tick_queues(cfg, record, sha):
             results[lane] = run(lane, name)
         except Failure as exc:
             errors.append(f"{lane}: {exc}")
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+            errors.append(f"{lane}: неполные данные. Сверьте журнал и ответы GitHub и OpenCode.")
     if errors:
         print(json.dumps(results, ensure_ascii=False), file=sys.stderr)
         raise Failure("; ".join(errors))
@@ -597,17 +601,18 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
     if command == "run":
         expected = os.environ.get("RETRY", "")
 
-        def start(attempt):
-            # Перед запуском исключаем пересечение проверки с записью.
-            latest = configure("preflight", client, sha, lane)
-            require(latest["enabled"] and latest["status"] == "active"
-                    and binding() == (cfg, record))
+        def preflight(attempt):
             view = flow.gh_issues.run(client, "issue", {"issue": attempt["issue"]})
             require(view["snapshot"] == attempt["snapshot"] and view["issue"]["id"] == attempt["issue_id"]
                     and flow.route(view["issue"]) == lane)
-            launch(attempt, cfg, reuse=bool(expected), issue=view["issue"])
+            # Конкурирующий такт может удерживать workspace. До записи
+            # pending можно безопасно отложить выдачу до следующего такта.
+            latest = configure("preflight", client, sha, lane)
+            require(latest["enabled"] and latest["status"] == "active"
+                    and binding() == (cfg, record))
+            return lambda saved: launch(saved, cfg, reuse=bool(expected), issue=view["issue"])
 
-        return flow.handle(client, "implement-issue", {}, launch=start, refresh=lambda: api(cfg, record),
+        return flow.handle(client, "implement-issue", {}, preflight=preflight, refresh=lambda: api(cfg, record),
                            confirm_result=reconciliation.confirm_merge, lane=lane,
                            retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
     return state

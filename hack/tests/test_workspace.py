@@ -1,5 +1,6 @@
 """Настройка в чистом Git без доступа к GitHub, OpenCode и Keychain."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import shutil
@@ -132,17 +133,57 @@ urllib.request.urlopen = fake
         self.calls.clear()
         return ws.Store("workspace")
 
-    def test_maintenance_with_pending_and_failed_primary_delivery(self):
+    def dual_workspace(self):
         store = self.setup_status()
         client = Mock(approvers=[])
+        client.repo_id = ws.REPO_ID
         client.pages.return_value = []
         with patch.object(ws, "confirm"), patch.object(ws, "pending", return_value=None):
             ws.configure("start", client, "abc")
+        return store, client
+
+    def test_busy_workspace_before_reservation(self):
+        store, client = self.dual_workspace()
+        with patch.object(ws, "confirm"):
+            ws.configure("maintenance", client, "abc")
+        issue = dict(id=88, labels=[dict(name="agent:maintenance")])
+        selected = dict(issue=8, snapshot="b" * 64)
+        with ExitStack() as stack:
+            def select(*args):
+                stack.enter_context(store.locked())
+                return selected, 88
+
+            with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
+                    patch.object(ws.flow, "clean_main", return_value="abc"), \
+                    patch.object(ws.flow, "select", side_effect=select), \
+                    patch.object(ws.flow.gh_issues, "run", return_value=dict(selected, issue=issue)), \
+                    patch.object(ws, "launch") as launch:
+                with self.assertRaisesRegex(ws.Failure, "workspace занято"):
+                    ws.online("run", {}, {}, "abc", "maintenance")
+                launch.assert_not_called()
+                self.assertIsNone(ws.pending("maintenance"))
+                self.assertIsNone(ws.pending())
+
+    def test_incomplete_maintenance_response_still_runs_primary(self):
+        store, client = self.dual_workspace()
+        with patch.object(ws, "confirm"):
+            ws.configure("maintenance", client, "abc")
+        role = store.snapshot()[0]["MaintenanceScheduler"]
+        del self.roles[role]["location"]
+        with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
+                patch.object(ws, "tick", return_value="empty") as tick, \
+                self.assertRaisesRegex(ws.Failure, "maintenance: .*MaintenanceScheduler"):
+            ws.tick_queues({}, {}, "abc")
+        tick.assert_called_once()
+        self.assertEqual(tick.call_args.args[-1], "primary")
+
+    def test_maintenance_with_pending_and_failed_primary_delivery(self):
+        store, client = self.dual_workspace()
         primary = ws.flow.dispatch("primary")
         row = dict(status="pending", repo_id=ws.REPO_ID, issue=7, attempt="a" * 32,
                    snapshot="b" * 64, base_sha="c" * 40)
         with primary.locked() as lock:
-            ws.flow.save(primary, lock, None, row)
+            ws.flow.save(primary, lock, primary.snapshot()[1], row)
             with patch.object(ws, "confirm"):
                 ws.configure("maintenance", client, "abc")
                 self.assertRaises(ws.Failure, ws.configure, "maintenance", client, "abc")
