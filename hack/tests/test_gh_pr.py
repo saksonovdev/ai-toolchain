@@ -57,7 +57,8 @@ class Fixture:
         self.rules = []
         self.lint = dict(id=1, name="lint", head_sha=HEAD, app=dict(id=42), status="completed", conclusion="success")
         self.review_run = dict(self.lint, id=3, name="code-review", app=dict(id=self.review_app_id))
-        self.runs = dict(total_count=3, check_runs=[self.lint, dict(self.lint, id=2), self.review_run])
+        self.tests = dict(self.lint, name="tests", id=5)
+        self.runs = dict(total_count=4, check_runs=[self.lint, dict(self.lint, id=2), self.review_run, self.tests])
         self.statuses = dict(total_count=0, sha=HEAD, statuses=[], state="pending")
         self.test_ref = dict(ref="refs/pull/3/merge", object=dict(type="commit", sha=TEST))
         self.test_commit = dict(sha=TEST, parents=[dict(sha=BASE), dict(sha=HEAD)])
@@ -530,16 +531,22 @@ class TestPR(unittest.TestCase):
                     dict(head_sha=TEST), dict(name="Code-Review"), dict(id=1)):
             with self.subTest(bad=bad), patch.dict(run, bad):
                 self.reject("merge", DATA)
-        with patch.dict(self.api.runs, total_count=3, check_runs=[self.api.lint, run, dict(run, id=4)]):
+        with patch.dict(self.api.runs, check_runs=[self.api.lint, self.api.tests, run, dict(run, id=4)]):
             self.reject("merge", DATA)
         self.api.statuses.update(total_count=1, statuses=[dict(context="code-review", state="success")])
         self.reject("merge", DATA)
         self.api.runs.update(total_count=1, check_runs=[self.api.lint])
         self.reject("merge", DATA)
 
+    def test_python_tests_required_even_with_successful_lint(self):
+        for bad in (dict(name="other"), dict(status="in_progress"), dict(conclusion="failure"),
+                    dict(conclusion="skipped"), dict(app=dict(id=43))):
+            with self.subTest(bad=bad), patch.dict(self.api.tests, bad):
+                self.reject("merge", DATA)
+
     def test_synthetic_merge_checks(self):
         lint = dict(self.api.lint, id=8, head_sha=TEST)
-        self.api.test_runs.update(total_count=1, check_runs=[lint])
+        self.api.test_runs.update(total_count=2, check_runs=[lint, dict(self.api.tests, head_sha=TEST)])
         for bad in (dict(app=dict(id=43)), dict(head_sha=HEAD), dict(status="in_progress"),
                     dict(conclusion="failure"), dict(name="other"), dict(name="code-review")):
             with self.subTest(bad=bad), patch.dict(lint, bad):
@@ -577,7 +584,7 @@ class TestPR(unittest.TestCase):
             for reverse in (False, True):
                 with self.subTest(bad=bad, reverse=reverse), patch.dict(second, bad):
                     self.api.runs["check_runs"] = ([second, first] if reverse else [first, second]) + [
-                        self.api.review_run]
+                        self.api.review_run, self.api.tests]
                     self.reject("merge", DATA)
         for app_id in (None, -1):
             with patch.dict(self.api.required["checks"][0], app_id=app_id):

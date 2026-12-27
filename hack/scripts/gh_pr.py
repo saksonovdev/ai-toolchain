@@ -379,6 +379,12 @@ def checks(api, commit, pinned, *, test_merge=False):
     else:
         require(len(by_name.get("code-review", [])) == 1,
                 "Проверьте, что для head есть ровно один актуальный запуск code-review.")
+    # Защита main требует lint. Проверяем также отдельный результат
+    # тестов, в том числе при повторном запуске на том же SHA.
+    if "lint" in pinned:
+        tests = ("tests", pinned["lint"][1])
+        require(pinned.get("tests", tests) == tests)
+        pinned = {**pinned, "tests": tests}
     for key, (name, app) in pinned.items():
         if test_merge and key == "code-review":
             continue

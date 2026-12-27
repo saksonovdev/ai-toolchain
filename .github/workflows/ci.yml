@@ -8,7 +8,44 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      # actions/setup-python v6.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.14.6'
+
+      - name: Установить Task и проверить SDK
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          xcrun --show-sdk-path
+          test "$(uname -m)" = arm64
+          curl -fsSL -o task.tar.gz https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_arm64.tar.gz
+          echo 'd6629cdfda5a490e4290e8cba9641c12fe50c7a821689462fc76a1b83ade4c82  task.tar.gz' | shasum -a 256 -c -
+          mkdir bin
+          tar -xzf task.tar.gz -C bin task
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+
+      - name: Выполнить все тесты, включая проверки macOS
+        shell: bash
+        run: |
+          task --version
+          python3 -B -m unittest discover -s hack/tests -v 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          # unittest сообщает о пропусках в подробном выводе и итоговой строке.
+          grep -Ex 'Ran [1-9][0-9]* tests? in .*' "$RUNNER_TEMP/tests.log"
+          tail -1 "$RUNNER_TEMP/tests.log" | grep -Fx OK
+
   lint:
+    needs: tests
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -32,3 +69,6 @@ jobs:
           done
           cd "$docs" || exit 1
           npx --yes --ignore-scripts markdownlint-cli2@0.18.1 '**/*.md'
+
+      - name: Подтвердить успех тестов для обязательной проверки
+        run: test "${{ needs.tests.result }}" = success
