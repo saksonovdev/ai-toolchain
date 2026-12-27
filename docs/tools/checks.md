@@ -7,7 +7,7 @@
 
 Для полного прогона нужны macOS с поддержкой ACL, SDK и компилятором Swift
 из Xcode, системный OpenSSL и Task в `PATH`. В [CI](../../.github/workflows/ci.yml)
-используются macOS 15 (arm64), Python 3.14.6 и Task 3.55.0.
+используются macOS 15 (Intel), Python 3.14.6 и Task 3.55.0.
 Из корня репозитория выполните:
 
 ```shell
