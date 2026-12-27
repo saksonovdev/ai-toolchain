@@ -73,7 +73,10 @@ class AgentTimerTest(unittest.TestCase):
         project = HACK.parent
         shutil.copyfile(project / "Taskfile.yml", self.trusted / "Taskfile.yml")
         shutil.copytree(project / ".tasks", self.trusted / ".tasks")
-        env = dict(os.environ, AGENT_WORK=str(self.work), AGENT_REPO_ID="123", AGENT_ATTEMPT="a" * 32)
+        # В Actions Task добавляет аннотацию ошибки в stdout. Проверяем
+        # обычный вывод локального диспетчера в изолированном окружении.
+        env = dict(PATH=os.environ["PATH"], HOME=str(self.trusted), AGENT_WORK=str(self.work),
+                   AGENT_REPO_ID="123", AGENT_ATTEMPT="a" * 32)
         for task, action in (
             ("issue:select", "select-issue"), ("attempt:status", "attempt-status"),
             ("issue:implement", "implement-issue"), ("checkout:verify", "verify-checkouts"),
