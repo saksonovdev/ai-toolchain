@@ -132,6 +132,41 @@ urllib.request.urlopen = fake
         self.calls.clear()
         return ws.Store("workspace")
 
+    def test_maintenance_with_pending_and_failed_primary_delivery(self):
+        store = self.setup_status()
+        client = Mock(approvers=[])
+        client.pages.return_value = []
+        with patch.object(ws, "confirm"), patch.object(ws, "pending", return_value=None):
+            ws.configure("start", client, "abc")
+        primary = ws.flow.dispatch("primary")
+        row = dict(status="pending", repo_id=ws.REPO_ID, issue=7, attempt="a" * 32,
+                   snapshot="b" * 64, base_sha="c" * 40)
+        with primary.locked() as lock:
+            ws.flow.save(primary, lock, None, row)
+            with patch.object(ws, "confirm"):
+                ws.configure("maintenance", client, "abc")
+                self.assertRaises(ws.Failure, ws.configure, "maintenance", client, "abc")
+        self.assertEqual(len(self.entries), 1)
+        state = ws.automation_status(store)
+        self.assertEqual(state["attempt"], row)
+        self.assertEqual(state["maintenance"], "idle")
+        self.assertNotEqual(state["Scheduler"], state["MaintenanceScheduler"])
+        with store.locked() as lock:
+            saved, previous = store.snapshot()
+            ws.flow.save(store, lock, previous, dict(saved, sending="Scheduler"))
+        with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
+                patch.object(ws.flow.gh_issues, "run", return_value=[{}]), \
+                patch.object(ws.flow, "select", return_value=({"issue": 8}, 88)), \
+                patch.object(ws, "notify") as notify, self.assertRaisesRegex(ws.Failure, "primary:"):
+            ws.tick_queues({}, {}, "abc")
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.args[1], "MaintenanceScheduler")
+        self.assertIn("issue:run LANE=maintenance", notify.call_args.args[2])
+        self.assertEqual(ws.pending(), row)
+        self.assertEqual(store.snapshot()[0]["sending"], "Scheduler")
+        Path(".local/config/github-main-update/manifest.json").unlink()
+        self.assertRaisesRegex(ws.Failure, "Утрачен журнал", ws.automation_status, store)
+
     def test_status_then_tick(self):
         self.setup_status()
         calls = []
@@ -143,7 +178,7 @@ urllib.request.urlopen = fake
             return self.oc(method, path)
 
         with patch.object(ws, "oc", side_effect=intersect), \
-                patch.object(ws, "tick", side_effect=lambda c, state, sha, save: state.update(last_main=sha)):
+                patch.object(ws, "tick", side_effect=lambda c, state, sha, save, lane: state.update(last_main=sha)):
             result = ws.configure("status", None, "abc")
         self.assertEqual(result["last_main"], "abc")
         self.assertEqual(self.calls.count(("get", ws.AUTOMATION)), 3)
@@ -151,7 +186,7 @@ urllib.request.urlopen = fake
     def test_tick_then_status_and_second_writer(self):
         store = self.setup_status()
 
-        def intersect(client, state, sha, save):
+        def intersect(client, state, sha, save, lane):
             before = store.snapshot()
             self.assertEqual(ws.configure("status", None, sha)["attempt"], "idle")
             self.assertEqual(store.snapshot(), before)

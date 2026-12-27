@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
+    import agent_workflows
     import gh_issues as gh
     import gh_runtime
     from local_config import Failure
@@ -104,6 +105,15 @@ class IssueTests(unittest.TestCase):
     def request(self, source="queue", **extra):
         return {"issue": 7, "source": source, "snapshot": self.view(**extra)["snapshot"],
                 "cleared": True, **extra}
+
+    def test_workspace_base_is_protected_and_separate_from_snapshot(self):
+        main = dict(name="main", protected=True, commit=dict(sha="c" * 40))
+        self.resources[ROOT + "/branches/main"] = main
+        view = self.view(workspace_base=True)
+        self.assertEqual(view["workspace_base"], main["commit"]["sha"])
+        self.assertEqual(view["snapshot"], self.view()["snapshot"])
+        main["protected"] = False
+        self.assertRaises(Failure, self.view, workspace_base=True)
 
     def test_assign_only_after_authorization_and_recheck(self):
         self.api.issue["assignees"] = [OTHER]

@@ -376,7 +376,14 @@ def run(api, command, data):
             return [item for item in api.pages(f"{root}?state=open")
                     if "pull_request" not in item and item["state"] == "open"]
         if command == "issue":
-            return inspect_issue(api, data)
+            view = inspect_issue(api, data)
+            if data.get("workspace_base") is True:
+                # Отдельное чтение с ролью develop также для локального
+                # commit и ревью. Снимок обсуждения остаётся совместимым.
+                from agent_workflows import protected_main
+
+                view["workspace_base"] = protected_main(api)
+            return view
         if command == "create-issue":
             require(data["source"] == "chat", "Для создания issue нужно поручение владельца в текущем чате.")
             payload = proposal(data)
