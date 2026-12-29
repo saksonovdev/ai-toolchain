@@ -1,6 +1,9 @@
 version: '3'
 
 includes:
+  backlog:
+    taskfile: ./.tasks/backlog.yml
+    dir: '{{.ROOT_DIR}}'
   workspace:
     taskfile: ./.tasks/workspace.yml
     dir: '{{.ROOT_DIR}}'

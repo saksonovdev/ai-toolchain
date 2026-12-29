@@ -11,7 +11,10 @@ class TaskNames(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         rows = json.loads(subprocess.check_output(["task", "--list", "--json"], cwd=root))["tasks"]
         self.assertIn("gh:issue:resolve-thread", {row["name"] for row in rows})
+        board = {"backlog:" + name for name in
+                 "init board browser list ready flow sync check commit push".split()}
+        self.assertEqual({row["name"] for row in rows if row["name"].startswith("backlog:")}, board)
         for row in rows:
             self.assertFalse(row.get("aliases"), row["name"])
-            if row["name"] not in ("default", "lint"):
+            if row["name"] not in {"default", "lint"} | board:
                 self.assertRegex(row["name"], r"^[a-z]+:[a-z-]+:[a-z-]+$")

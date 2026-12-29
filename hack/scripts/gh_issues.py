@@ -364,10 +364,52 @@ def assign(api, data):
     return {"issue": n, "assignee": target["login"]}
 
 
+def backlog_issues(api, data):
+    """Возвращаем только публичные поля карточек, без текстов обсуждений."""
+    root = f"/repos/{api.repo}"
+    repo = api.get(root)
+    require(repo["id"] == api.repo_id and repo["private"] is False
+            and repo["full_name"] == api.repo == data["repo"])
+    known = data["known"]
+    require(isinstance(known, dict) and all(str(number(int(k))) == k and number(v)
+                                           for k, v in known.items()))
+    items = api.pages(root + "/issues?state=open")
+    check_count(repo["open_issues_count"], items)
+    require(len({number(i["number"]) for i in items}) == len(items)
+            and all(i["state"] == "open" for i in items))
+    issues = {str(i["number"]): i for i in items if "pull_request" not in i}
+    for key in known.keys() - issues.keys():
+        item = api.get(f"{root}/issues/{key}")
+        require(item["state"] == "closed" and "pull_request" not in item)
+        issues[key] = item
+    result = {}
+    for key, item in issues.items():
+        n = number(item["number"])
+        if n in (15, 16, 17, 18, 19, 28):
+            continue
+        url = f"https://github.com/{api.repo}/issues/{n}"
+        uid = number(item["id"])
+        require(str(n) == key and item["html_url"] == url and known.get(key, uid) == uid)
+        title = text(item["title"])
+        require(not re.search(r"[\x00-\x1f\x7f<>]|(?:/Users/|/home/|/private/|/tmp/|~/|"
+                              r"[\w.-]+@[\w.-]+\.|https?://|(?:token|secret|password)\s*[:=])",
+                              title, re.I), f"Проверьте публичность заголовка #{n}.")
+        body = item["body"]
+        require(body is None or isinstance(body, str))
+        paths = sorted(set(re.findall(
+            r"\bopenspec/(?:changes|specs)/[a-z0-9]+(?:-[a-z0-9]+)*(?=[/\s)`#.,]|$)", body or "")))
+        result[key] = dict(id=uid, title=title, url=url, state=item["state"],
+                           specs=[f"https://github.com/{api.repo}/tree/main/{p}" for p in paths])
+    require(len({v["id"] for v in result.values()}) == len(result))
+    return result
+
+
 def run(api, command, data):
     root = f"/repos/{api.repo}/issues"
     try:
         require(isinstance(data, dict))
+        if command == "backlog-issues":
+            return backlog_issues(api, data)
         if command == "authorize":
             return verified(api, data)
         if command == "assign":

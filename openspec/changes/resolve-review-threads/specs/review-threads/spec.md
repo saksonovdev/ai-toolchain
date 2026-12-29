@@ -29,4 +29,5 @@
 #### Scenario: Список задач
 
 - **WHEN** автор запускает `task --list`
-- **THEN** исключениями остаются только `default` и `lint`
+- **THEN** исключения — `default`, `lint` и десять
+  [команд доски](../../../add-backlog-board/specs/backlog-board/spec.md)
