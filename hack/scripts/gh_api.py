@@ -1,7 +1,7 @@
 """API одной роли и одной проверенной цели. Ссылки GitHub не исполняем."""
 
 import re
-from urllib.parse import parse_qsl, unquote
+from urllib.parse import parse_qsl, quote, unquote
 
 from local_config import Failure
 
@@ -41,12 +41,13 @@ def query_fields(query):
     return dict(pairs)
 
 
-def pagination(link, endpoints, filters, page, last):
+def pagination(link, endpoints, filters, page, last, *, issues=False, cursor_mode=False):
     if link is None:
         if page != 1:
             raise Failure(INCOMPLETE)
-        return False, None
+        return False, None, None
     relations = {}
+    cursors = {}
     for item in link.split(","):
         match = LINK.fullmatch(item.strip())
         if not match or match[2] in relations:
@@ -54,6 +55,14 @@ def pagination(link, endpoints, filters, page, last):
         path, _, query = match[1].partition("?")
         fields = query_fields(query)
         number = fields.pop("page", "")
+        if issues:
+            fields.setdefault("per_page", "30")
+            key = {"next": "after", "prev": "before"}.get(match[2])
+            if key in fields:
+                cursor = fields.pop(key)
+                if not re.fullmatch(r"[A-Za-z0-9_+/-]{1,1024}={0,2}", cursor):
+                    raise Failure(INCOMPLETE)
+                cursors[match[2]] = cursor
         if path not in endpoints or fields != filters or not re.fullmatch("[1-9][0-9]{0,5}", number):
             raise Failure(INCOMPLETE)
         relations[match[2]] = int(number)
@@ -69,7 +78,11 @@ def pagination(link, endpoints, filters, page, last):
         raise Failure(INCOMPLETE)
     if (more and relations["next"] != page + 1) or (last is not None and more != (page < last)):
         raise Failure(INCOMPLETE)
-    return more, last
+    if cursors and cursors.keys() != relations.keys():
+        raise Failure(INCOMPLETE)
+    if page > 1 and bool(cursors) != cursor_mode:
+        raise Failure(INCOMPLETE)
+    return more, last, cursors.get("next")
 
 
 class API:
@@ -126,17 +139,40 @@ class API:
         if "page" in filters or not re.fullmatch(r"[1-9][0-9]?|100", filters.get("per_page", "30")):
             raise Failure(INCOMPLETE)
         endpoints = {endpoint, endpoint.replace(f"/repos/{self.repo}", f"/repositories/{self.repo_id}", 1)}
+        issues = endpoint == f"/repos/{self.repo}/issues"
+        if issues:
+            if {"after", "before"} & filters.keys():
+                raise Failure(INCOMPLETE)
+            filters.setdefault("per_page", "30")
         results = []
         last = None
+        cursors = set()
+        ids = set()
+        request = path
         for number in range(1, 1001):
-            suffix = ("&" if query else "?") + f"page={number}"
-            batch, link = self._request("GET", path if number == 1 else path + suffix, page=True)
+            batch, link = self._request("GET", request, page=True)
             if not isinstance(batch, list) or any(not isinstance(row, dict) for row in batch):
                 raise Failure(INCOMPLETE)
-            more, last = pagination(link, endpoints, filters, number, last)
+            more, last, cursor = pagination(link, endpoints, filters, number, last,
+                                            issues=issues, cursor_mode=bool(cursors))
             if not batch and (more or number > 1):
                 raise Failure(INCOMPLETE)
+            if cursor or cursors:
+                size = int(filters["per_page"])
+                if len(batch) > size or (more and len(batch) != size):
+                    raise Failure(INCOMPLETE)
+                for row in batch:
+                    item = row.get("id")
+                    if type(item) is not int or item <= 0 or item in ids:
+                        raise Failure(INCOMPLETE)
+                    ids.add(item)
             results.extend(batch)
             if not more:
                 return results
+            request = path + ("&" if query else "?") + f"page={number + 1}"
+            if cursor:
+                if cursor in cursors:
+                    raise Failure(INCOMPLETE)
+                cursors.add(cursor)
+                request += "&after=" + quote(cursor, safe="")
         raise Failure(INCOMPLETE)
