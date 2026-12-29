@@ -44,7 +44,7 @@ MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
 REVIEW_WRITE = {"checks": "write"}
 WORKFLOWS_WRITE = {"workflows": "write"}
 RELEASE = ("release-check", "release-prepare", "release-publish")
-WORKFLOW = (*RELEASE, "approvers", "queue", "issue", "preview-issue", "create-issue", "pause", "resume",
+WORKFLOW = (*RELEASE, "approvers", "queue", "backlog-issues", "issue", "preview-issue", "create-issue", "pause", "resume",
             "assign", "commit", "push", "pr", "request-review", "review", "issue-resolve-thread", "merge")
 REPO_ENV = "GH_APPS_REPOSITORY"
 WORKSTATION_ENV = "GH_APPS_WORKSTATION"

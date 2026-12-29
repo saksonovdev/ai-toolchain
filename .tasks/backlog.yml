@@ -1,0 +1,44 @@
+version: '3'
+
+tasks:
+  init:
+    desc: Создать отдельное дерево плана или загрузить ветку backlog
+    cmds: [python3 -I -B hack/scripts/backlog.py init]
+  board:
+    desc: Открыть терминальную доску
+    interactive: true
+    cmds: [python3 -I -B hack/scripts/backlog.py board]
+  browser:
+    desc: Запустить локальный Web UI
+    interactive: true
+    cmds: [python3 -I -B hack/scripts/backlog.py browser]
+  list:
+    desc: Вывести карточки
+    cmds: [python3 -I -B hack/scripts/backlog.py list]
+  ready:
+    desc: Показать задачи без блокирующих зависимостей
+    cmds: [python3 -I -B hack/scripts/backlog.py ready]
+  flow:
+    desc: Показать порядок выполнения по зависимостям
+    cmds: [python3 -I -B hack/scripts/backlog.py flow]
+  sync:
+    desc: Просмотреть импорт или подтвердить его по отпечатку
+    cmds:
+      - python3 -I -B hack/scripts/backlog.py sync {{shellQuote .CONFIRM}}
+    vars:
+      CONFIRM: '{{default "" .CONFIRM}}'
+  check:
+    desc: Проверить план и показать вершины
+    cmds: [python3 -I -B hack/scripts/backlog.py check]
+  commit:
+    desc: Зафиксировать проверенный план
+    cmds:
+      - python3 -I -B hack/scripts/backlog.py commit {{shellQuote .EXPECTED}}
+    requires:
+      vars: [EXPECTED]
+  push:
+    desc: Опубликовать план от имени владельца
+    cmds:
+      - python3 -I -B hack/scripts/backlog.py push {{shellQuote .EXPECTED}}
+    requires:
+      vars: [EXPECTED]

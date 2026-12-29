@@ -9,6 +9,7 @@
 | Найти команду и запустить проверки | [Task](task.md) |
 | Установить или удалить скиллы | [Skills CLI](skills.md) |
 | Описать и проверить изменение требований | [OpenSpec](openspec.md) |
+| Сопоставить issues, зависимости и выпуски | [Backlog.md](backlog.md) |
 | Собрать сайт или открыть предпросмотр | [Docker и MkDocs](mkdocs.md) |
 | Проверить разметку и орфографию | [markdownlint и Vale](checks.md) |
 | Проверить индекс и историю на секреты | [Git-хуки и Gitleaks](gitleaks.md) |
