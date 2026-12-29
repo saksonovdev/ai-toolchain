@@ -29,7 +29,7 @@ def transitions(s, fault):
             return s._replace(jobs=tuple(jobs))
 
         phase = job.phase
-        if phase in ("ready", "reserved", "rejected", "sent", "open", "tested") and job.allowed:
+        if phase in ("ready", "reserved", "rejected", "corrected", "sent", "open", "tested") and job.allowed:
             yield i, "revoke", step(phase, allowed=False)
         if phase == "ready" and job.allowed and (s.owner == -1 or fault == "race"):
             yield i, "reserve", step("reserved")._replace(owner=i)
@@ -37,8 +37,18 @@ def transitions(s, fault):
             continue
         # Отдельное решение владельца при доказанном отсутствии эффекта.
         if not job.allowed and not job.repair and (
-                phase in ("reserved", "rejected") or (phase == "sent" and fault == "forget")):
+                phase in ("reserved", "rejected", "corrected") or (phase == "sent" and fault == "forget")):
             yield i, "owner-cancel", step("cancelled")._replace(owner=-1)
+        # У обычной выдачи один новый ключ после устранения причины отказа.
+        if not job.repair and job.allowed:
+            if phase == "rejected" and not job.revision:
+                yield i, "correct", step("corrected")
+            if phase == "rejected" and job.revision:
+                yield i, "escalate", step("needs-review")
+            if ((phase == "corrected" and fault != "stuck-ordinary")
+                    or (phase == "sent" and fault == "ordinary-unknown")
+                    or (phase == "rejected" and job.revision and fault == "third-post")):
+                yield i, "renew", step("reserved", revision=job.revision + 1)
         # Один новый запрос по новому решению, только после доказанного отказа
         # без эффекта, устранения причины и всех проверок допуска и возобновления.
         if job.repair and job.revision == 0 and fault != "stuck-repair" and (
@@ -101,8 +111,16 @@ def violation(before, i, event, after):
     if event in ("post", "merge") and not job.allowed:
         return "revoked"
     if event == "owner-cancel":
-        if job.allowed or job.repair or job.accepted or (job.posts and job.phase != "rejected"):
+        if (job.allowed or job.repair or job.accepted
+                or job.phase not in ("reserved", "rejected", "corrected")
+                or (job.phase == "reserved" and job.posts != job.revision)):
             return "cancellation"
+    if event == "renew":
+        if job.revision:
+            return "limit"
+        if (job.repair or not job.allowed or job.phase != "corrected" or job.accepted
+                or job.posts != 1 or after.jobs[i].revision != 1 or after.owner != i or before.owner != i):
+            return "unproven-rejection"
     if event == "owner-repair":
         if not job.assessment or before.main != i:
             return "assessment"
@@ -136,6 +154,10 @@ def explore(fault=None):
         options = list(transitions(state, fault))
         if state.owner != -1:
             job = state.jobs[state.owner]
+            if not job.repair and job.allowed and job.phase in ("rejected", "corrected"):
+                expected = "escalate" if job.revision else "correct" if job.phase == "rejected" else "renew"
+                if not any(i == state.owner and e == expected for i, e, _ in options):
+                    return "no-ordinary-exit", paths[state]
             if job.repair and job.phase == "rejected" and not job.revision and not any(
                     i == state.owner and e == "owner-renew" for i, e, _ in options):
                 return "no-repair-exit", paths[state]
@@ -153,7 +175,11 @@ def explore(fault=None):
                  if {j.phase for j in s.jobs} == {"cancelled", "done"}}
     repaired = {(s.active, s.jobs[1 - s.active].assessment, s.jobs[s.active].revision) for s in paths
                 if {j.phase for j in s.jobs} == {"failed", "done"}}
-    if successful != {0, 1} or cancelled != {(i, posts) for i in (0, 1) for posts in (0, 1)}:
+    renewed = {i for s in paths for i, j in enumerate(s.jobs)
+               if j.phase == "done" and not j.repair and j.posts == 2 and s.jobs[1 - i].phase == "done"}
+    if renewed != {0, 1}:
+        raise RuntimeError("После исправления запроса не завершились обе обычные задачи")
+    if successful != {0, 1} or cancelled != {(i, posts) for i in (0, 1) for posts in (0, 1, 2)}:
         raise RuntimeError("Не достигнуты обе очередности поставки и отмены")
     if repaired != {(i, report, rev) for i in (0, 1) for report in ("ci-pass", "ci-fail") for rev in (0, 1)}:
         raise RuntimeError("Не достигнуты оба направления ремонта после отказа CI и CD")
@@ -168,7 +194,9 @@ def main():
     faults = {"race": "ownership", "early": "ownership", "stale": "revoked",
               "repeat": "duplicate", "unverified": "delivery", "discard": "archive",
               "untested": "candidate", "skip-report": "assessment", "forget": "cancellation",
-              "stuck-repair": "no-repair-exit", "renew-unknown": "unproven-rejection"}
+              "stuck-repair": "no-repair-exit", "renew-unknown": "unproven-rejection",
+              "stuck-ordinary": "no-ordinary-exit", "ordinary-unknown": "unproven-rejection",
+              "third-post": "limit"}
     for fault, expected in faults.items():
         error, path = explore(fault)
         if error != expected:

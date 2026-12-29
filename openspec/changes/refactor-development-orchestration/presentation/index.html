@@ -171,7 +171,8 @@ body.is-dark{--bg:#181f1b;--ink:#fafbf6;--dim:#c7cfc2;--stroke:#434c42;backgroun
 .reviewline b{font-size:1.35em}
 .comparisons{display:grid;grid-template-columns:1fr 1fr;column-gap:4%;font-size:.91em}
 .comparisons>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.2em .7em;padding:.62em 0;border-bottom:1px solid var(--stroke);align-items:center}
-.comparisons a{display:flex;align-items:center;gap:.4em;text-decoration:none;font-weight:640;font-size:1.1em;line-height:1.25}
+.comparisons :is(a,b){display:flex;align-items:center;gap:.4em;text-decoration:none;font-weight:640;font-size:1.1em;line-height:1.25}
+@media screen{.comparisons b{display:none}}
 .comparisons span{grid-row:2;color:var(--dim)}
 .comparisons .case{grid-row:1/3;grid-column:2;font-weight:500;line-height:1;background:#e3efcf;padding:.54em .62em;border-radius:.35em;font-size:.96em}
 .comparisons .case:hover{color:#182214;background:var(--green)}
@@ -403,8 +404,7 @@ article mark{background:#e7f8a9;color:inherit}
  .hero figure svg{max-height:149mm}
  .hero h1{font-size:114px}
  .notes:empty,.notes:not(:has(.note)){display:none}
- .comparisons .icon{display:none}
- .comparisons a{pointer-events:none}
+ .comparisons a,.slidebody:has(.comparisons) .notes{display:none}
  .reading #reader{display:block;width:auto}
  article{padding:0;font-size:10.5pt;line-height:1.4}
  article h1{font-size:26pt}
@@ -521,8 +521,8 @@ article mark{background:#e7f8a9;color:inherit}
  <div><div class="glossary"><div><b>autodev-cli</b><span>Назначает работу и сверяет переходы. Не пишет от имени ревьюера.</span></div><div><b>gh-cli</b><span>Проверяет права и ведёт журнал операций. Правила одинаковы для прямого вызова и контроллера.</span></div><div><b>tg-cli</b><span>Проверяет конкретную пару бот–канал. Режим write не отправляет анонс.</span></div></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Общая библиотека не выбирает роль и не решает, повторять ли запись. В hack/scripts/ остаются небольшие скрипты.</span></div><div class="notes"><a class="more" href="#cli">Интерфейсы и карта команд <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Целевая структура · один репозиторий</span></div></div></section><section class="slide " id="s7" aria-roledescription="слайд" aria-label="7 из 19. Одно дерево задачи, отдельные контексты" hidden><div class="slidebody"><div class="eyebrow">07 / Работа агентов</div><h2>Одно дерево задачи, отдельные контексты</h2><div class="ownership"><div><span class="mono">ai-toolchain/</span><b>Чистая main</b><p>Доверенные правила, CLI, зависимости и реестр выдач.</p></div>
  <div class="transfer"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span>поручение</span></div>
  <div><span class="mono">ai-toolchain.worktrees/ai-N/</span><b>Задача N · ветка ai/N</b><p>Свой индекс, изменения и журналы. Проверка кандидата без рабочих ключей.</p></div></div><div class="roleline"><div><b>PlanAgent</b><span>Критерии и зависимости</span></div><div><b>DevAgent</b><span>Дерево и проверки</span></div><div><b>CodeReviewAgent</b><span>Независимый вердикт</span></div><div><b>ReleaseAgent</b><span>Оценка выпуска по SHA</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>При перезапуске сохраняем прежнее дерево. Записка объясняет, где искать доказательства, но не передаёт право записи.</span></div><div class="notes"><a class="more" href="#adr--кто-передаёт-работу">Контракт передачи <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Рабочий диалог автора не передаётся ревьюеру</span></div></div></section><section class="slide dark" id="s8" aria-roledescription="слайд" aria-label="8 из 19. Каждый такт начинается со сверки" hidden><div class="slidebody"><div class="eyebrow">08 / Контроллер</div><h2>Каждый такт начинается со сверки</h2><div class="split tick"><div class="bigfact"><b>15<span> мин</span></b><span>период таймера</span><p>После сна — одна сверка накопленных обязательств. Пропущенные выдачи не воспроизводятся.</p></div>
- <div class="rows compact"><div class="row"><span class="rnum">01</span><strong>Доверие</strong><span>Проверить основную копию до запуска кода.</span></div><div class="row"><span class="rnum">02</span><strong>Наблюдение</strong><span>Сверить запреты, эффекты и сроки всех ролей.</span></div><div class="row"><span class="rnum">03</span><strong>Выбор</strong><span>Сначала восстановление и завершение, затем новая работа.</span></div><div class="row"><span class="rnum">04</span><strong>Передача</strong><span>Закрепить выдачу и бюджет до запуска агента.</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Пока разработчик занят, контроллер продолжает наблюдение. Отдельная сессия или таймаут не заменяют доказательство прогресса.</span></div><div class="notes"><a class="more" href="#adr--как-проходит-один-такт">Алгоритм Scheduler <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Один писатель на ресурс</span></div></div></section><section class="slide " id="s9" aria-roledescription="слайд" aria-label="9 из 19. Что должно пережить смену сессии" hidden><div class="slidebody"><div class="eyebrow">09 / Состояние</div><h2>Что должно пережить смену сессии</h2><div class="rows states"><div class="row"><span class="rnum">01</span><strong>Task</strong><span>Какой результат нужен? Стабильный ID работы, версия требований и решение о допуске.</span></div><div class="row"><span class="rnum">02</span><strong>Attempt</strong><span>Кому выдана задача? Исходная база, worktree, бюджет и версия профиля.</span></div><div class="row"><span class="rnum">03</span><strong>Agent</strong><span>Кто может писать? Роль, сессия, поколение и последняя контрольная точка.</span></div><div class="row"><span class="rnum">04</span><strong>Operation</strong><span>Что мог принять сервис? Ключ, стадия, ожидаемый эффект и подтверждение.</span></div><div class="row"><span class="rnum">05</span><strong>Scheduler</strong><span>Что пора проверить? Расписание, такт, причина ожидания и следующий срок.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Для каждой незавершённой работы известны ответственный, последний результат, следующий шаг и срок проверки.</span></div><div class="notes"><a class="more" href="#protocol--переходы">Таблицы переходов <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">История хранится вне чата</span></div></div></section><section class="slide " id="s10" aria-roledescription="слайд" aria-label="10 из 19. Граница, после которой нельзя повторять" hidden><div class="slidebody"><div class="eyebrow">10 / Восстановление</div><h2>Граница, после которой нельзя повторять</h2><p class="intro">Ключ операции сохраняется до отправки. Возможность отправки и подтверждённый результат — два разных факта.</p><div class="boundary"><div><small>01 / Намерение</small><b>prepared</b><p>Проверить права и квоту. Отказ до отправки можно доказать.</p></div><div><small>02 / Граница</small><b>exposed</b><p>Записать стадию на диск до вызова транспорта.</p></div><div><small>03 / Сверка</small><b>confirmed<span> / </span>uncertain</b><p>Найти точный эффект либо сохранить неизвестность и срок.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После потери ответа читаем исходный объект по тому же ключу. Пустой поиск, перезапуск и смена профиля не разрешают новую запись.</span></div><div class="notes"><a class="more" href="#protocol--operation">Все исходы операции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Однозначный отказ без эффекта фиксируется отдельно</span></div></div></section><section class="slide " id="s11" aria-roledescription="слайд" aria-label="11 из 19. HTTP 403: когда можно снова читать?" hidden><div class="slidebody"><div class="eyebrow">11 / Бюджет GitHub</div><h2>HTTP 403: когда можно снова читать?</h2><p class="intro">Срок ограничения общий для клиентов одной квоты. Обычный отказ в правах нельзя маскировать ожиданием.</p><div class="timeline"><div><b>10:00</b><i></i><strong>Лимит исчерпан</strong><p>Остаток 0. Сброс квоты назначен на 10:35.</p></div><div><b>10:15</b><i></i><strong>Такт таймера</strong><p>Срок ещё действует. Запрос не отправляется.</p></div><div><b>10:30</b><i></i><strong>Проверка CI</strong><p>Нет раннего чтения даже после перезапуска.</p></div><div><b>10:35</b><i></i><strong>Одна проба</strong><p>Из двух клиентов только один проверяет доступность.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Учитываем самый поздний из применимых сроков. Резерв запроса не разрешает запись. Локальный разбор просрочки идёт независимо от сети.</span></div><div class="notes"><a class="more" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Пример в UTC · ближайший такт после сброса — 10:45</span></div></div></section><section class="slide dark" id="s12" aria-roledescription="слайд" aria-label="12 из 19. Один вердикт, три внешних действия" hidden><div class="slidebody"><div class="eyebrow">12 / Независимое ревью</div><h2>Один вердикт, три внешних действия</h2><div class="reviewline"><div><span>Создать проверку</span><b>POST check</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Опубликовать отзыв</span><b>POST review</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Зафиксировать итог</span><b>PATCH check</b></div></div><div class="rows verdict"><div class="row"><span class="rnum">01</span><strong>Отзыв не отправлен</strong><span>Если неотправка доказана и соблюдены остальные условия, возможен только обоснованный отрицательный итог.</span></div><div class="row"><span class="rnum">02</span><strong>Ответ потерян</strong><span>Сверить конкретную публикацию. До подтверждения нельзя повторить отзыв или завершить проверку.</span></div><div class="row"><span class="rnum">03</span><strong>База сменилась</strong><span>Сохранить прежний исход. Дождаться актуальной базы, проверить пару вершин и дерево, провести новое ревью.</span></div></div><div class="notes"><a class="more" href="#protocol--как-закончить-прерванное-ревью">Протокол ревью <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Прежнее одобрение не разрешает новое слияние</span></div></div></section><section class="slide " id="s13" aria-roledescription="слайд" aria-label="13 из 19. До кода — критерий и проверка отказа" hidden><div class="slidebody"><div class="eyebrow">13 / Качество</div><h2>До кода — критерий и проверка отказа</h2><div class="rows "><div class="row"><span class="rnum">01</span><strong>Проект</strong><span>Зафиксировать условия перехода и инвариант. Показать, что при неизвестном условии запись невозможна.</span></div><div class="row"><span class="rnum">02</span><strong>Компонентный тест</strong><span>Проверить наблюдаемый эффект и восстановление. Для исправления — один и тот же тест до и после.</span></div><div class="row"><span class="rnum">03</span><strong>Task и prek</strong><span>Task запускает проверки. Хук проверяет индекс, Gitleaks и применимые линтеры. Изменённое дерево блокирует коммит.</span></div><div class="row"><span class="rnum">04</span><strong>Ревью и CI</strong><span>Проверить точную версию кандидата на актуальной базе. Удалять только настоящие дубли. Сверить Guide, README и Landing.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>На базовой версии CI проверяет README и Markdown. Компонентные тесты в Actions — отдельная задача №37.</span></div><div class="notes"><a class="more" href="#iteration--как-доказать-корректность-по-построению">Инварианты I-A — I-G <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Для прав, повторов и гонок — перебор трасс</span></div></div></section><section class="slide " id="s14" aria-roledescription="слайд" aria-label="14 из 19. Один MR на все маршруты autodev" hidden><div class="slidebody"><div class="eyebrow">14 / Интеграция</div><h2>Один MR на все маршруты autodev</h2><p class="intro">Резерв берём до открытия запроса на слияние. Резерв охватывает черновики, но не MR людей и агентов вне autodev.</p><ol class="flow"><li ><span class="mono">01</span><b>Резерв</b><span>Сверить свои MR и выдачи.</span></li><li ><span class="mono">02</span><b>Ревью + CI</b><span>Проверить кандидата и обе вершины.</span></li><li class="accent"><span class="mono">03</span><b>Merge</b><span>Сверить итоговое дерево, CI и оценку SHA.</span></li><li ><span class="mono">04</span><b>Локальный CD</b><span>Проверить сборку и активную версию.</span></li><li ><span class="mono">05</span><b>Git Cleanup</b><span>Сверить архив и чистоту дерева. Освободить место.</span></li></ol><div class="bracket"><span>После merge место занято до подтверждённой очистки</span></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Если main продвинулась, сверяем каждое слияние и его CI. Доставляем проверенную текущую версию, сохранившую результат задачи.</span></div><div class="notes"><a class="more" href="#iteration--от-открытия-mr-до-освобождения-места">Условия интеграции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Очистка — после отдельной приёмки</span></div></div></section><section class="slide " id="s15" aria-roledescription="слайд" aria-label="15 из 19. Работа продолжается и без Scheduler" hidden><div class="slidebody"><div class="eyebrow">15 / Внешняя работа</div><h2>Работа продолжается и без Scheduler</h2><div class="rows limits"><div class="row"><span class="rnum">01</span><strong>Одна задача</strong><span>Авторы работают параллельно в своих ветках. Внешний MR проходит ревью и CI без Scheduler, даже при ремонте контроллера.</span></div><div class="row"><span class="rnum">02</span><strong>Остались правки</strong><span>После rebase сохраняем полезные изменения в том же MR. Повторяем ревью и CI. Для закрытого issue нужны открытие и свежий допуск.</span></div><div class="row"><span class="rnum">03</span><strong>Деревья совпали</strong><span>Проверяем критерии и исходы операций. После закрытия своего MR без слияния возвращаем место. Ветка и журналы сохраняются.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Backlog задаёт приоритеты, OpenSpec хранит требования, Git показывает изменения. Autodev сохраняет обычный порядок работы.</span></div><div class="notes"><a class="more" href="#design--d0a-внешняя-работа">Граница управления <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">U9 · U10 · U11 · U12</span></div></div></section><section class="slide " id="s16" aria-roledescription="слайд" aria-label="16 из 19. Что взяли из десяти проектов" hidden><div class="slidebody"><div class="eyebrow">16 / Исследование</div><h2>Что взяли из десяти проектов</h2><div class="comparisons"><div><a class="" href="#symphony">Symphony<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Отличать простой от вопроса</span><a class="case" href="#case-S2">S2</a></div><div><a class="" href="#agent-orchestrator">Agent Orchestrator<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Разделять доставку и результат</span><a class="case" href="#case-S3">S3</a></div><div><a class="" href="#ovenspring">Oven Spring<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Ограничивать раунды исправлений</span><a class="case" href="#case-R3">R3</a></div><div><a class="" href="#orca">Orca<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Подтверждать остановку писателя</span><a class="case" href="#case-S4">S4</a></div><div><a class="" href="#gastown">Gas Town<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Замечать пропущенный такт</span><a class="case" href="#case-S5">S5</a></div><div><a class="" href="#bb">bb<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сверять цепочку входных данных</span><a class="case" href="#case-S6">S6</a></div><div><a class="" href="#oh-my-opencode-slim">oh-my-opencode-slim<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Изолировать контексты ролей</span><a class="case" href="#case-U1">U1</a></div><div><a class="" href="#coral">Coral<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Связывать отзыв с версией</span><a class="case" href="#case-R2">R2</a></div><div><a class="" href="#paperclip">Paperclip<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Закреплять задачу до доставки</span><a class="case" href="#case-P1">P1</a></div><div><a class="" href="#harnsy">harnsy<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span>Сохранять результат до ответа</span><a class="case" href="#case-S3">S3</a></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Изучили код, тесты и документацию десяти проектов. Каждый механизм проверяем на сценариях ai-toolchain.</span></div><div class="notes"><a class="more" href="#adr--из-каких-примеров-взяты-механизмы">Механизмы → OpenSpec → испытания <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Название открывает разбор, код — испытание</span></div></div></section><section class="slide " id="s17" aria-roledescription="слайд" aria-label="17 из 19. Что проверено и что ещё предстоит" hidden><div class="slidebody"><div class="eyebrow">17 / Проверяемость</div><h2>Что проверено и что ещё предстоит</h2><div class="proof"><div><h3>Выполнено на снимках</h3><div><b>303</b><span>существующих Python-теста прошли</span></div><div><b>19</b><span>парных опытов на 16 исправлениях</span></div><div><b>10</b><span>трасс прерванного ревью воспроизведены</span></div></div>
- <div><h3>План приёмки OpenSpec</h3><div><b>7</b><span>спецификаций с 39 требованиями</span></div><div><b>131</b><span>сценарий с наблюдаемым результатом</span></div><div><b>55</b><span>испытаний для 58 задач реализации</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Две ограниченные модели дали 27 контрпримеров при ослаблении условий. Это не заменяет проверку работающего контроллера и реальных блокировок.</span></div><div class="notes"><a class="more" href="#tests">Программа испытаний <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">На основе версии 540da9d</span></div></div></section><section class="slide " id="s18" aria-roledescription="слайд" aria-label="18 из 19. Каждая ступень — проверяемая поставка" hidden><div class="slidebody"><div class="eyebrow">18 / Внедрение</div><h2>Каждая ступень — проверяемая поставка</h2><div class="rows roadmap"><div class="row"><span class="rnum">A</span><strong>Исходная точка</strong><span>Сверить результат №40, журналы и актуальную main.</span></div><div class="row"><span class="rnum">B</span><strong>Квота GitHub</strong><span>Сохранить причину 403, согласовать срок между клиентами, убрать повторные чтения.</span></div><div class="row"><span class="rnum">M</span><strong>Выделение CLI</strong><span>Библиотека и тесты → tg-cli → gh-cli → autodev-cli → команды и миграция таймера.</span></div><div class="row"><span class="rnum">C</span><strong>Одна выдача</strong><span>Сравнить решения без записи. Затем проверить восстановление, один MR autodev, CD и очистку.</span></div><div class="row"><span class="rnum">D</span><strong>Два маршрута</strong><span>Отдельно принять параллельную подготовку независимых задач. Место MR общее для маршрутов autodev.</span></div><div class="row"><span class="rnum">E</span><strong>Допуск по цели</strong><span>Отдельно проверить подтверждение версии, предел расходов, отзыв и критерии результата.</span></div></div><div class="notes"><a class="more" href="#rollout--порядок-поставок">План, приёмка и откат <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Новые полномочия требуют отдельной приёмки</span></div></div></section><section class="slide dark" id="s19" aria-roledescription="слайд" aria-label="19 из 19. Первый шаг — сохранить срок после 403" hidden><div class="slidebody"><div class="eyebrow">19 / Решение для ревью</div><h2>Первый шаг — сохранить срок после 403</h2><p class="intro">Начать с B1 после завершения исходной выдачи. Критерий успеха: повторная проверка Apps до срока не делает публичного запроса.</p><div class="closing"><div><b>Граница внедрения</b><p>Один профиль ai-toolchain. Определяем порты существующих инструментов без новых адаптеров.</p></div><div><b>Что доказать до запуска</b><p>Остановку прежнего писателя, защиту актуальной базы и независимую сверку паузы таймера.</p></div><div><b>Проверка независимости</b><p>Провести внешний MR ремонта через обязательное ревью и CI при недоступном Scheduler.</p></div></div><div class="notes"><a class="more" href="#budget">Прочитать проект B1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#design">Полный RFC <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#adr">ADR-0004 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></div></section>
+ <div class="rows compact"><div class="row"><span class="rnum">01</span><strong>Доверие</strong><span>Проверить основную копию до запуска кода.</span></div><div class="row"><span class="rnum">02</span><strong>Наблюдение</strong><span>Сверить запреты, эффекты и сроки всех ролей.</span></div><div class="row"><span class="rnum">03</span><strong>Выбор</strong><span>Сначала восстановление и завершение, затем новая работа.</span></div><div class="row"><span class="rnum">04</span><strong>Передача</strong><span>Закрепить выдачу и бюджет до запуска агента.</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Пока разработчик занят, контроллер продолжает наблюдение. Отдельная сессия или таймаут не заменяют доказательство прогресса.</span></div><div class="notes"><a class="more" href="#adr--как-проходит-один-такт">Алгоритм Scheduler <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Один писатель на ресурс</span></div></div></section><section class="slide " id="s9" aria-roledescription="слайд" aria-label="9 из 19. Что должно пережить смену сессии" hidden><div class="slidebody"><div class="eyebrow">09 / Состояние</div><h2>Что должно пережить смену сессии</h2><div class="rows states"><div class="row"><span class="rnum">01</span><strong>Task</strong><span>Какой результат нужен? Стабильный ID работы, версия требований и решение о допуске.</span></div><div class="row"><span class="rnum">02</span><strong>Attempt</strong><span>Кому выдана задача? Исходная база, worktree, бюджет и версия профиля.</span></div><div class="row"><span class="rnum">03</span><strong>Agent</strong><span>Кто может писать? Роль, сессия, поколение и последняя контрольная точка.</span></div><div class="row"><span class="rnum">04</span><strong>Operation</strong><span>Что мог принять сервис? Ключ, стадия, ожидаемый эффект и подтверждение.</span></div><div class="row"><span class="rnum">05</span><strong>Scheduler</strong><span>Что пора проверить? Расписание, такт, причина ожидания и следующий срок.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Для каждой незавершённой работы известны ответственный, последний результат, следующий шаг и срок проверки.</span></div><div class="notes"><a class="more" href="#protocol--переходы">Таблицы переходов <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">История хранится вне чата</span></div></div></section><section class="slide " id="s10" aria-roledescription="слайд" aria-label="10 из 19. Граница, после которой нельзя повторять" hidden><div class="slidebody"><div class="eyebrow">10 / Восстановление</div><h2>Граница, после которой нельзя повторять</h2><p class="intro">Ключ операции сохраняется до отправки. Возможность отправки и подтверждённый результат — два разных факта.</p><div class="boundary"><div><small>01 / Намерение</small><b>prepared</b><p>Проверить права и квоту. Отказ до отправки можно доказать.</p></div><div><small>02 / Граница</small><b>exposed</b><p>Записать стадию на диск до вызова транспорта.</p></div><div><small>03 / Сверка</small><b>confirmed<span> / </span>uncertain</b><p>Найти точный эффект либо сохранить неизвестность и срок.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>После потери ответа читаем исходный объект по тому же ключу. Пустой поиск, перезапуск и смена профиля не разрешают новую запись.</span></div><div class="notes"><a class="more" href="#protocol--operation">Все исходы операции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Однозначный отказ без эффекта фиксируется отдельно</span></div></div></section><section class="slide " id="s11" aria-roledescription="слайд" aria-label="11 из 19. HTTP 403: когда можно снова читать?" hidden><div class="slidebody"><div class="eyebrow">11 / Бюджет GitHub</div><h2>HTTP 403: когда можно снова читать?</h2><p class="intro">Срок ограничения общий для клиентов одной квоты. Обычный отказ в правах нельзя маскировать ожиданием.</p><div class="timeline"><div><b>10:00</b><i></i><strong>Лимит исчерпан</strong><p>Остаток 0. Сброс квоты назначен на 10:35.</p></div><div><b>10:15</b><i></i><strong>Такт таймера</strong><p>Срок ещё действует. Запрос не отправляется.</p></div><div><b>10:30</b><i></i><strong>Проверка CI</strong><p>Нет раннего чтения даже после перезапуска.</p></div><div><b>10:35</b><i></i><strong>Одна проба</strong><p>Из двух клиентов только один проверяет доступность.</p></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Учитываем самый поздний из применимых сроков. Резерв запроса не разрешает запись. Локальный разбор просрочки идёт независимо от сети.</span></div><div class="notes"><a class="more" href="#tests--контрольная-трасса-q1">Контрольная трасса Q1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Пример в UTC · ближайший такт после сброса — 10:45</span></div></div></section><section class="slide dark" id="s12" aria-roledescription="слайд" aria-label="12 из 19. Один вердикт, три внешних действия" hidden><div class="slidebody"><div class="eyebrow">12 / Независимое ревью</div><h2>Один вердикт, три внешних действия</h2><div class="reviewline"><div><span>Создать проверку</span><b>POST check</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Опубликовать отзыв</span><b>POST review</b></div><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><div><span>Зафиксировать итог</span><b>PATCH check</b></div></div><div class="rows verdict"><div class="row"><span class="rnum">01</span><strong>Отзыв не отправлен</strong><span>Если неотправка доказана и соблюдены остальные условия, возможен только обоснованный отрицательный итог.</span></div><div class="row"><span class="rnum">02</span><strong>Ответ потерян</strong><span>Сверить конкретную публикацию. До подтверждения нельзя повторить отзыв или завершить проверку.</span></div><div class="row"><span class="rnum">03</span><strong>База сменилась</strong><span>Сохранить прежний исход. Дождаться актуальной базы, проверить пару вершин и дерево, провести новое ревью.</span></div></div><div class="notes"><a class="more" href="#protocol--как-закончить-прерванное-ревью">Протокол ревью <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Прежнее одобрение не разрешает новое слияние</span></div></div></section><section class="slide " id="s13" aria-roledescription="слайд" aria-label="13 из 19. До кода — критерий и проверка отказа" hidden><div class="slidebody"><div class="eyebrow">13 / Качество</div><h2>До кода — критерий и проверка отказа</h2><div class="rows "><div class="row"><span class="rnum">01</span><strong>Проект</strong><span>Зафиксировать условия перехода и инвариант. Показать, что при неизвестном условии запись невозможна.</span></div><div class="row"><span class="rnum">02</span><strong>Компонентный тест</strong><span>Проверить наблюдаемый эффект и восстановление. Для исправления — один и тот же тест до и после.</span></div><div class="row"><span class="rnum">03</span><strong>Task и prek</strong><span>Task запускает проверки. Хук проверяет индекс, Gitleaks и применимые линтеры. Изменённое дерево блокирует коммит.</span></div><div class="row"><span class="rnum">04</span><strong>Ревью и CI</strong><span>Проверить точную версию кандидата на актуальной базе. Удалять только настоящие дубли. Сверить Guide, README и Landing.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>На базовой версии CI проверяет README и Markdown. Компонентные тесты в Actions — отдельная задача №37.</span></div><div class="notes"><a class="more" href="#iteration--как-доказать-корректность-по-построению">Инварианты I-A — I-G <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Для прав, повторов и гонок — перебор трасс</span></div></div></section><section class="slide " id="s14" aria-roledescription="слайд" aria-label="14 из 19. Один MR на все маршруты autodev" hidden><div class="slidebody"><div class="eyebrow">14 / Интеграция</div><h2>Один MR на все маршруты autodev</h2><p class="intro">Резерв берём до открытия запроса на слияние. Резерв охватывает черновики, но не MR людей и агентов вне autodev.</p><ol class="flow"><li ><span class="mono">01</span><b>Резерв</b><span>Сверить свои MR и выдачи.</span></li><li ><span class="mono">02</span><b>Ревью + CI</b><span>Проверить кандидата и обе вершины.</span></li><li class="accent"><span class="mono">03</span><b>Merge</b><span>Сверить итоговое дерево, CI и оценку SHA.</span></li><li ><span class="mono">04</span><b>Локальный CD</b><span>Проверить сборку и активную версию.</span></li><li ><span class="mono">05</span><b>Git Cleanup</b><span>Сверить архив и чистоту дерева. Освободить место.</span></li></ol><div class="bracket"><span>После merge место занято до подтверждённой очистки</span></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Если main продвинулась, сверяем каждое слияние и его CI. Доставляем проверенную текущую версию, сохранившую результат задачи.</span></div><div class="notes"><a class="more" href="#iteration--от-открытия-mr-до-освобождения-места">Условия интеграции <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Очистка — после отдельной приёмки</span></div></div></section><section class="slide " id="s15" aria-roledescription="слайд" aria-label="15 из 19. Работа продолжается и без Scheduler" hidden><div class="slidebody"><div class="eyebrow">15 / Внешняя работа</div><h2>Работа продолжается и без Scheduler</h2><div class="rows limits"><div class="row"><span class="rnum">01</span><strong>Одна задача</strong><span>Авторы работают параллельно в своих ветках. Внешний MR проходит ревью и CI без Scheduler, даже при ремонте контроллера.</span></div><div class="row"><span class="rnum">02</span><strong>Остались правки</strong><span>После rebase сохраняем полезные изменения в том же MR. Повторяем ревью и CI. Для закрытого issue нужны открытие и свежий допуск.</span></div><div class="row"><span class="rnum">03</span><strong>Деревья совпали</strong><span>Проверяем критерии и исходы операций. После закрытия своего MR без слияния возвращаем место. Ветка и журналы сохраняются.</span></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Backlog задаёт приоритеты, OpenSpec хранит требования, Git показывает изменения. Autodev сохраняет обычный порядок работы.</span></div><div class="notes"><a class="more" href="#design--d0a-внешняя-работа">Граница управления <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">U9 · U10 · U11 · U12</span></div></div></section><section class="slide " id="s16" aria-roledescription="слайд" aria-label="16 из 19. Что взяли из десяти проектов" hidden><div class="slidebody"><div class="eyebrow">16 / Исследование</div><h2>Что взяли из десяти проектов</h2><div class="comparisons"><div><a class="" href="#symphony">Symphony<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Symphony</b><span>Отличать простой от вопроса</span><a class="case" href="#case-S2">S2</a><b class="case">S2</b></div><div><a class="" href="#agent-orchestrator">Agent Orchestrator<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Agent Orchestrator</b><span>Разделять доставку и результат</span><a class="case" href="#case-S3">S3</a><b class="case">S3</b></div><div><a class="" href="#ovenspring">Oven Spring<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Oven Spring</b><span>Ограничивать раунды исправлений</span><a class="case" href="#case-R3">R3</a><b class="case">R3</b></div><div><a class="" href="#orca">Orca<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Orca</b><span>Подтверждать остановку писателя</span><a class="case" href="#case-S4">S4</a><b class="case">S4</b></div><div><a class="" href="#gastown">Gas Town<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Gas Town</b><span>Замечать пропущенный такт</span><a class="case" href="#case-S5">S5</a><b class="case">S5</b></div><div><a class="" href="#bb">bb<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>bb</b><span>Сверять цепочку входных данных</span><a class="case" href="#case-S6">S6</a><b class="case">S6</b></div><div><a class="" href="#oh-my-opencode-slim">oh-my-opencode-slim<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>oh-my-opencode-slim</b><span>Изолировать контексты ролей</span><a class="case" href="#case-U1">U1</a><b class="case">U1</b></div><div><a class="" href="#coral">Coral<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Coral</b><span>Связывать отзыв с версией</span><a class="case" href="#case-R2">R2</a><b class="case">R2</b></div><div><a class="" href="#paperclip">Paperclip<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>Paperclip</b><span>Закреплять задачу до доставки</span><a class="case" href="#case-P1">P1</a><b class="case">P1</b></div><div><a class="" href="#harnsy">harnsy<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><b>harnsy</b><span>Сохранять результат до ответа</span><a class="case" href="#case-S3">S3</a><b class="case">S3</b></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Изучили код, тесты и документацию десяти проектов. Каждый механизм проверяем на сценариях ai-toolchain.</span></div><div class="notes"><a class="more" href="#adr--из-каких-примеров-взяты-механизмы">Механизмы → OpenSpec → испытания <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Название открывает разбор, код — испытание</span></div></div></section><section class="slide " id="s17" aria-roledescription="слайд" aria-label="17 из 19. Что проверено и что ещё предстоит" hidden><div class="slidebody"><div class="eyebrow">17 / Проверяемость</div><h2>Что проверено и что ещё предстоит</h2><div class="proof"><div><h3>Выполнено на снимках</h3><div><b>303</b><span>существующих Python-теста прошли</span></div><div><b>19</b><span>парных опытов на 16 исправлениях</span></div><div><b>10</b><span>трасс прерванного ревью воспроизведены</span></div></div>
+ <div><h3>План приёмки OpenSpec</h3><div><b>7</b><span>спецификаций с 39 требованиями</span></div><div><b>133</b><span>сценария с наблюдаемым результатом</span></div><div><b>55</b><span>испытаний для 58 задач реализации</span></div></div></div><div class="band"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a3 3 0 1 1 6 0 3 3 0 0 1-6 0M2 12h7m6 0h7"/></svg><span>Две ограниченные модели дали 30 контрпримеров при ослаблении условий. Это не заменяет проверку работающего контроллера и реальных блокировок.</span></div><div class="notes"><a class="more" href="#tests">Программа испытаний <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">На основе версии 540da9d</span></div></div></section><section class="slide " id="s18" aria-roledescription="слайд" aria-label="18 из 19. Каждая ступень — проверяемая поставка" hidden><div class="slidebody"><div class="eyebrow">18 / Внедрение</div><h2>Каждая ступень — проверяемая поставка</h2><div class="rows roadmap"><div class="row"><span class="rnum">A</span><strong>Исходная точка</strong><span>Сверить результат №40, журналы и актуальную main.</span></div><div class="row"><span class="rnum">B</span><strong>Квота GitHub</strong><span>Сохранить причину 403, согласовать срок между клиентами, убрать повторные чтения.</span></div><div class="row"><span class="rnum">M</span><strong>Выделение CLI</strong><span>Библиотека и тесты → tg-cli → gh-cli → autodev-cli → команды и миграция таймера.</span></div><div class="row"><span class="rnum">C</span><strong>Одна выдача</strong><span>Сравнить решения без записи. Затем проверить восстановление, один MR autodev, CD и очистку.</span></div><div class="row"><span class="rnum">D</span><strong>Два маршрута</strong><span>Отдельно принять параллельную подготовку независимых задач. Место MR общее для маршрутов autodev.</span></div><div class="row"><span class="rnum">E</span><strong>Допуск по цели</strong><span>Отдельно проверить подтверждение версии, предел расходов, отзыв и критерии результата.</span></div></div><div class="notes"><a class="more" href="#rollout--порядок-поставок">План, приёмка и откат <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><span class="note">Новые полномочия требуют отдельной приёмки</span></div></div></section><section class="slide dark" id="s19" aria-roledescription="слайд" aria-label="19 из 19. Первый шаг — сохранить срок после 403" hidden><div class="slidebody"><div class="eyebrow">19 / Решение для ревью</div><h2>Первый шаг — сохранить срок после 403</h2><p class="intro">Начать с B1 после завершения исходной выдачи. Критерий успеха: повторная проверка Apps до срока не делает публичного запроса.</p><div class="closing"><div><b>Граница внедрения</b><p>Один профиль ai-toolchain. Определяем порты существующих инструментов без новых адаптеров.</p></div><div><b>Что доказать до запуска</b><p>Остановку прежнего писателя, защиту актуальной базы и независимую сверку паузы таймера.</p></div><div><b>Проверка независимости</b><p>Провести внешний MR ремонта через обязательное ревью и CI при недоступном Scheduler.</p></div></div><div class="notes"><a class="more" href="#budget">Прочитать проект B1 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#design">Полный RFC <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a class="more" href="#adr">ADR-0004 <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></div></section>
 </main>
 <footer><button class="control" id="contents" title="Содержание презентации" aria-label="Содержание презентации"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg><span>Содержание</span></button>
 <nav class="meter" aria-label="Перейти к слайду"><a href="#s1" aria-label="1. Непрерывная автономная разработка" title="1. Непрерывная автономная разработка"></a><a href="#s2" aria-label="2. Когда безопасная остановка становится тупиком" title="2. Когда безопасная остановка становится тупиком"></a><a href="#s3" aria-label="3. Один контроллер, изолированные этапы" title="3. Один контроллер, изолированные этапы"></a><a href="#s4" aria-label="4. Что должен доказать инструмент?" title="4. Что должен доказать инструмент?"></a><a href="#s5" aria-label="5. Требование, задача и допуск — разные факты" title="5. Требование, задача и допуск — разные факты"></a><a href="#s6" aria-label="6. Три CLI с разными полномочиями" title="6. Три CLI с разными полномочиями"></a><a href="#s7" aria-label="7. Одно дерево задачи, отдельные контексты" title="7. Одно дерево задачи, отдельные контексты"></a><a href="#s8" aria-label="8. Каждый такт начинается со сверки" title="8. Каждый такт начинается со сверки"></a><a href="#s9" aria-label="9. Что должно пережить смену сессии" title="9. Что должно пережить смену сессии"></a><a href="#s10" aria-label="10. Граница, после которой нельзя повторять" title="10. Граница, после которой нельзя повторять"></a><a href="#s11" aria-label="11. HTTP 403: когда можно снова читать?" title="11. HTTP 403: когда можно снова читать?"></a><a href="#s12" aria-label="12. Один вердикт, три внешних действия" title="12. Один вердикт, три внешних действия"></a><a href="#s13" aria-label="13. До кода — критерий и проверка отказа" title="13. До кода — критерий и проверка отказа"></a><a href="#s14" aria-label="14. Один MR на все маршруты autodev" title="14. Один MR на все маршруты autodev"></a><a href="#s15" aria-label="15. Работа продолжается и без Scheduler" title="15. Работа продолжается и без Scheduler"></a><a href="#s16" aria-label="16. Что взяли из десяти проектов" title="16. Что взяли из десяти проектов"></a><a href="#s17" aria-label="17. Что проверено и что ещё предстоит" title="17. Что проверено и что ещё предстоит"></a><a href="#s18" aria-label="18. Каждая ступень — проверяемая поставка" title="18. Каждая ступень — проверяемая поставка"></a><a href="#s19" aria-label="19. Первый шаг — сохранить срок после 403" title="19. Первый шаг — сохранить срок после 403"></a></nav>
@@ -532,7 +532,7 @@ article mark{background:#e7f8a9;color:inherit}
 <label class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17l5 5M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 1 1 15 0"/></svg><input type="search" aria-label="Найти документ по фразе" placeholder="Поиск по текстам"></label>
 <div id="noresults" hidden>Совпадений нет</div><section class="navgroup"><h3>Архитектура</h3><a class="doclink" href="#design">Текст RFC</a><a class="doclink" href="#adr">ADR-0004 · autodev</a><a class="doclink" href="#proposal">Предложение</a><a class="doclink" href="#map">Карта системы</a><a class="doclink" href="#queue">Аудит очереди</a></section><section class="navgroup"><h3>Устройство и внедрение</h3><a class="doclink" href="#protocol">Протокол контроллера</a><a class="doclink" href="#iteration">Стандарт итерации</a><a class="doclink" href="#cli">CLI и команды</a><a class="doclink" href="#goals">Допуск по цели</a><a class="doclink" href="#budget">Первое исправление B1</a><a class="doclink" href="#rollout">План внедрения</a><a class="doclink" href="#tasks">Задачи реализации</a><a class="doclink" href="#tests">Программа испытаний</a></section><section class="navgroup"><h3>OpenSpec · требования</h3><a class="doclink" href="#boundaries">K · Контракты срезов</a><a class="doclink" href="#tooling">M · Инструменты</a><a class="doclink" href="#quota">Q · Квота GitHub</a><a class="doclink" href="#cycle">U · Итерация</a><a class="doclink" href="#supervision">S, R · Восстановление</a><a class="doclink" href="#isolation">P · Изоляция</a><a class="doclink" href="#objectives">G · Утверждённая цель</a></section><section class="navgroup"><h3>Исследование</h3><a class="doclink" href="#sources">Методика и References</a><a class="doclink" href="#audit">Аудит остановок</a><a class="doclink" href="#history">История исправлений</a><a class="doclink" href="#github">Измерения GitHub</a><a class="doclink" href="#matrix">Сравнение механизмов</a></section><section class="navgroup"><h3>Десять аналогов</h3><a class="doclink" href="#symphony">Symphony</a><a class="doclink" href="#agent-orchestrator">Agent Orchestrator</a><a class="doclink" href="#ovenspring">Oven Spring</a><a class="doclink" href="#orca">Orca</a><a class="doclink" href="#gastown">Gas Town</a><a class="doclink" href="#bb">bb</a><a class="doclink" href="#oh-my-opencode-slim">oh-my-opencode-slim</a><a class="doclink" href="#coral">Coral</a><a class="doclink" href="#paperclip">Paperclip</a><a class="doclink" href="#harnsy">harnsy</a></section><section class="navgroup"><h3>Воспроизводимые опыты</h3><a class="doclink" href="#measure">Замер запросов</a><a class="doclink" href="#replay">Трассы истории</a><a class="doclink" href="#probe">Проверки границ</a><a class="doclink" href="#model">Модель двух задач</a><a class="doclink" href="#recovery">Модель восстановления</a></section><section class="navgroup"><h3>Исходные инструкции</h3><a class="doclink" href="#current">Процесс на базовой версии</a><a class="doclink" href="#gh-guide">Справочник GitHub Apps</a><a class="doclink" href="#package">Как продолжить работу</a></section></nav><div id="articles"><article data-key="design" id="design" hidden><h1>RFC: непрерывная автономная агентская разработка</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#design--context">Контекст</a><a class="level2" href="#design--goals--non-goals">Цели и границы</a><a class="level2" href="#design--decisions">Решения</a><a class="level3" href="#design--инструменты-по-назначению">Инструменты по назначению</a><a class="level3" href="#design--d0-единый-стандарт-каждой-итерации">D0. Единый стандарт каждой итерации</a><a class="level3" href="#design--d0a-внешняя-работа">D0a. Внешняя работа</a><a class="level3" href="#design--d1-два-контура-наблюдения-и-один-путь-записи">D1. Два контура наблюдения и один путь записи</a><a class="level3" href="#design--d2-развести-полномочия-и-содержание-работы">D2. Развести полномочия и содержание работы</a><a class="level3" href="#design--d3-сохранять-решение-до-передачи-работы">D3. Сохранять решение до передачи работы</a><a class="level3" href="#design--d4-учитывать-стоимость-до-отправки">D4. Учитывать стоимость до отправки</a><a class="level3" href="#design--d5-наблюдать-все-обязательства-исполнять-только-разрешённые">D5. Наблюдать все обязательства, исполнять только разрешённые</a><a class="level3" href="#design--d6-восстанавливать-по-фазам">D6. Восстанавливать по фазам</a><a class="level3" href="#design--d7-параллельная-работа-и-допуск-по-цели-независимы">D7. Параллельная работа и допуск по цели независимы</a><a class="level2" href="#design--risks--trade-offs">Риски и компромиссы</a><a class="level2" href="#design--migration-plan">Порядок внедрения</a></details>
 <p>Статус: <strong>предложение для ревью</strong>, 27 декабря 2026 года. База: <code>540da9d</code>.
-Действующие правила — <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.</p>
+Действующие правила — <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.</p>
 <p><strong>Решение:</strong> один доверенный контроллер <code>autodev-cli</code> координирует
 вертикальные срезы этапов разработки. Пакеты определяют свои правила
 и порты. Доверенная сборка связывает их с инструментами проекта.
@@ -895,6 +895,12 @@ B сверить новую базу, пересобрать кандидата,
 новые тесты. Ревью B начинается в её собственном MR. Заменять A другим
 MR по таймауту запрещено. При неизвестном результате создания PR,
 слияния, CD или очистки место занято и после перезапуска.</p>
+<p><strong>Q24. Отказ создать обычный MR.</strong> Если сервис однозначно отклонил запрос
+без эффекта, после устранения причины и проверки действующего допуска
+разрешена одна новая отправка в том же резерве с новым ключом. Отзыв
+допуска и отдельное решение владельца для этого не нужны. При втором
+отказе остановить отправки и передать разбор владельцу. При потере
+ответа сначала установить исход. Пустой список MR его не доказывает.</p>
 <p>Если сервис доказуемо отклонил создание исправляющего MR после передачи
 места, оно остаётся за ремонтом. Новое разовое решение владельца после
 устранения причины позволяет сменить ключ и ревизию в том же резерве.
@@ -949,7 +955,7 @@ Keychain. Не запускать код PR с токенами. Расшире�
 <p><strong>Статус:</strong> проект для ревью, 27 декабря 2026 года. База <code>540da9d</code>.
 Решение касается <code>ai-toolchain</code>. Порядок ввода — по этапам с проверкой
 каждой новой возможности. Действующие полномочия определяют
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">правила проекта</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">настройка рабочего места</a>.</p>
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">правила проекта</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">настройка рабочего места</a>.</p>
 <p><strong>Решение.</strong> Строим <code>autodev</code> как модульный монолит. Каждый этап
 жизненного цикла разработки (SDLC) — вертикальный срез: пакет со своими
 сценариями, правилами, данными и тестами. Внутри пакета применяем
@@ -1007,8 +1013,8 @@ prek, <code>gh-cli</code> и <code>tg-cli</code>. Замена инструме�
 </table></div>
 <h2 id="adr--контекст">Контекст</h2>
 <p>На исходной версии рабочее место обслуживают Python и shell в
-<a href="https://github.com/saksonovdev/ai-toolchain/tree/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts" target="_blank" rel="noopener noreferrer"><code>hack/scripts/</code></a>, Task, Git, OpenCode и две GitHub
-Apps. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">Настройка</a> готовит окружение, подключает
+<a href="https://github.com/saksonovdev/ai-toolchain/tree/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts" target="_blank" rel="noopener noreferrer"><code>hack/scripts/</code></a>, Task, Git, OpenCode и две GitHub
+Apps. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">Настройка</a> готовит окружение, подключает
 Apps, проверяет копию, создаёт три сессии и одно расписание. Начальная
 установка наблюдает. Передача очереди разрешает запуск отдельно.
 В OpenCode сохранён текст команды, а не только путь к инструменту.</p>
@@ -1472,7 +1478,7 @@ E5 — воспроизведённый опыт. <a href="#sources--references"
 <td><a href="#boundaries">Контракты срезов</a>, K1–K4</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">Правила проекта</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/decisions/0002-repository-structure.md" target="_blank" rel="noopener noreferrer">ADR-0002</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/decisions/0003-local-integration-config.md" target="_blank" rel="noopener noreferrer">ADR-0003</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">Правила проекта</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/decisions/0002-repository-structure.md" target="_blank" rel="noopener noreferrer">ADR-0002</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/decisions/0003-local-integration-config.md" target="_blank" rel="noopener noreferrer">ADR-0003</a></td>
 <td>Три CLI, <code>tools/lib/</code>, прежние привязки и отдельные worktree. Приёмка каждого входа, включая прямой запуск</td>
 <td><a href="#tooling">Инструменты</a>, M1–M8</td>
 </tr>
@@ -1527,12 +1533,12 @@ E5 — воспроизведённый опыт. <a href="#sources--references"
 <td>Контекст, ограничения, альтернативы и условия пересмотра. Статус документа не включает режим</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/task.md" target="_blank" rel="noopener noreferrer">Task</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/task.md" target="_blank" rel="noopener noreferrer">Task</a></td>
 <td>Как повторить операцию?</td>
 <td><code>Taskfile.yml</code> и <code>.tasks/</code> выбирают проверяемую команду. Процесс Task не хранит очередь или полномочия</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/gitleaks.md" target="_blank" rel="noopener noreferrer">prek и Gitleaks</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/gitleaks.md" target="_blank" rel="noopener noreferrer">prek и Gitleaks</a></td>
 <td>Прошёл ли индекс обязательные проверки?</td>
 <td>Хук Git и сканирование проверяют локальный снимок. Новое дерево требует новой проверки</td>
 </tr>
@@ -1585,9 +1591,9 @@ E5 — воспроизведённый опыт. <a href="#sources--references"
 участники по-прежнему могут открывать MR. Проверяем оба пути по
 <a href="#boundaries--requirement-порты-по-назначению">договору портов</a>.</p>
 <h3 id="adr--backlog-и-openspec">Backlog и OpenSpec</h3>
-<p>Сейчас <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/DEVELOPMENT.md#как-подготовить-issue" target="_blank" rel="noopener noreferrer">backlog</a> — подготовленные
+<p>Сейчас <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/DEVELOPMENT.md#как-подготовить-issue" target="_blank" rel="noopener noreferrer">backlog</a> — подготовленные
 GitHub Issues. Владелец определяет приоритет. Действующий
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">алгоритм выбора</a> фильтрует задачи
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">алгоритм выбора</a> фильтрует задачи
 по допуску и перебирает номера по возрастанию. Рекомендация планировщика
 сама по себе порядок не меняет.</p>
 <p><a href="https://github.com/saksonovdev/ai-toolchain/issues/46" target="_blank" rel="noopener noreferrer">№46</a> предлагает
@@ -1606,10 +1612,10 @@ Backlog.md: отдельную ветку <code>backlog</code> без общег
 <p>Прямые коммиты в <code>backlog</code>, её защита, отдельные правила CI и интерфейс
 Task требуют самостоятельного решения. На этой базе нет команд
 <code>backlog:*</code>. Предложенное в №46 имя <code>backlog:init</code> расходится с
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/STYLE.md#имена" target="_blank" rel="noopener noreferrer">форматом команд</a>. <a href="https://github.com/saksonovdev/ai-toolchain/issues/47" target="_blank" rel="noopener noreferrer">№47</a>
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/STYLE.md#имена" target="_blank" rel="noopener noreferrer">форматом команд</a>. <a href="https://github.com/saksonovdev/ai-toolchain/issues/47" target="_blank" rel="noopener noreferrer">№47</a>
 отдельно предлагает права записи PlanAgent. Они не входят в этот ADR.
 План <code>v0.1.0</code> не подлежит автоматическому пересмотру.</p>
-<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/openspec.md" target="_blank" rel="noopener noreferrer">OpenSpec</a> <code>proposal.md</code> определяет проблему
+<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/openspec.md" target="_blank" rel="noopener noreferrer">OpenSpec</a> <code>proposal.md</code> определяет проблему
 и границы, <code>design.md</code> — выбор и риски, <code>specs/</code> — требования и наблюдаемые
 сценарии, <code>tasks.md</code> — проверяемые шаги. Перед реализацией согласовать
 изменение практики и связать задачу с точными сценариями. Один большой
@@ -1685,7 +1691,7 @@ autodev-cli, gh-cli, tg-cli → tools/lib/ (хранение и транспор
 снимками issue и PR, историей, вызовами API, квотой, проверкой условий
 записи и подтверждениями результата. Оркестратор использует эти операции
 через тот же интерфейс, что и прямой доверенный вызов. Список
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/github.yml" target="_blank" rel="noopener noreferrer">команд <code>gh:*</code></a> сохраняется.</p>
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/github.yml" target="_blank" rel="noopener noreferrer">команд <code>gh:*</code></a> сохраняется.</p>
 <div class="tablebox" tabindex="0"><table class="cols-2">
 <thead>
 <tr>
@@ -1728,7 +1734,7 @@ autodev-cli, gh-cli, tg-cli → tools/lib/ (хранение и транспор
 </tr>
 </tbody>
 </table></div>
-<p>Для команд с JSON сохранить <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">контракт ввода</a>:
+<p>Для команд с JSON сохранить <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">контракт ввода</a>:
 один объект UTF-8 в <code>stdin</code>, без повторов полей, не более 1 МиБ.
 Форматы команд и обязательные поля определяет <a href="#gh-guide">справочник</a>.
 Проверять роль и область на стороне операции. Для изменения workflow
@@ -1736,7 +1742,7 @@ autodev-cli, gh-cli, tg-cli → tools/lib/ (хранение и транспор
 команда не назначает себе дополнительные права. Токены установок
 краткоживущие, остаются в процессе роли. Личная сессия <code>gh</code> не служит
 запасным путём.</p>
-<p>Сегодня <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">маршрутизатор</a> вызывает
+<p>Сегодня <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">маршрутизатор</a> вызывает
 <code>guarded_write</code> для определённого набора операций разработки. Настройка
 Apps, допуски владельца, создание предложений и выпуск имеют собственные
 предусловия. При переносе сверить каждую точку входа с её назначением.
@@ -1744,7 +1750,7 @@ Apps, допуски владельца, создание предложений
 оператора агентским или принять <code>cleared</code> за доказательство личности.</p>
 <h3 id="adr--tg-cli">tg-cli</h3>
 <p><code>tools/tg-cli/</code> остаётся самостоятельным клиентом. Для разработки issue
-бот не требуется. В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/telegram.yml" target="_blank" rel="noopener noreferrer">Task</a> три команды:</p>
+бот не требуется. В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/telegram.yml" target="_blank" rel="noopener noreferrer">Task</a> три команды:</p>
 <div class="tablebox" tabindex="0"><table class="cols-2">
 <thead>
 <tr>
@@ -1767,7 +1773,7 @@ Apps, допуски владельца, создание предложений
 </tr>
 </tbody>
 </table></div>
-<p>По <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/telegram.md" target="_blank" rel="noopener noreferrer">правилам Telegram</a> при явном выборе сверяется
+<p>По <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/telegram.md" target="_blank" rel="noopener noreferrer">правилам Telegram</a> при явном выборе сверяется
 идентичность, иначе берётся первый <code>default</code> в установленном порядке.
 При отказе не подставлять другого бота. <code>read</code> не запускает автоматический
 сбор сообщений. Для <code>write</code> нужны подтверждённые права администратора
@@ -1779,13 +1785,13 @@ Apps, допуски владельца, создание предложений
 командой, допуском или решением ревьюера. Оценка выпуска и CD не инициируют
 публикацию. Для анонса нужны отдельное поручение, канал и итоговый текст.
 Вынесение инструмента в другой репозиторий и смена языка остаются
-вопросом <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/ai-toolchain-roadmap/tasks.md#14-оценка-tg-cli-как-самостоятельного-инструмента" target="_blank" rel="noopener noreferrer">этапа 14A</a>.</p>
+вопросом <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/ai-toolchain-roadmap/tasks.md#14-оценка-tg-cli-как-самостоятельного-инструмента" target="_blank" rel="noopener noreferrer">этапа 14A</a>.</p>
 <h3 id="adr--что-вынести-в-toolslib">Что вынести в tools/lib</h3>
 <p>Только общие механизмы: чтение и атомарная замена снимка, защита путей,
 версии, блокировки, соединение HTTPS и прокси. Схему, выбор роли, решение
 о повторе и смысл ответа определяет соответствующий CLI. Ошибка прокси
 не разрешает прямое подключение. Библиотека не импортирует CLI.</p>
-<p>Сохраняем <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/integrations.md" target="_blank" rel="noopener noreferrer">раздельные манифесты</a>
+<p>Сохраняем <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/integrations.md" target="_blank" rel="noopener noreferrer">раздельные манифесты</a>
 <code>.local/config/github/manifest.json</code> и <code>.local/config/telegram/manifest.json</code>.
 Секреты остаются в явно выбранном провайдере. Свободный <code>context</code> не
 выдаёт прав. Хранилище не переносит настройки при чтении.</p>
@@ -2120,7 +2126,7 @@ SHA, общий Git-каталог, файлы, включая игнориру�
 <tbody>
 <tr>
 <td>Требования</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/openspec.yml" target="_blank" rel="noopener noreferrer">Задачи OpenSpec</a> проверяют структуру изменения</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/openspec.yml" target="_blank" rel="noopener noreferrer">Задачи OpenSpec</a> проверяют структуру изменения</td>
 <td>У каждого критерия есть наблюдаемая проверка и фактический результат</td>
 </tr>
 <tr>
@@ -2135,12 +2141,12 @@ SHA, общий Git-каталог, файлы, включая игнориру�
 </tr>
 <tr>
 <td>Установка</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/githooks.yml" target="_blank" rel="noopener noreferrer">Установщик</a> выбирает <code>prek</code>, затем <code>pre-commit</code></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/githooks.yml" target="_blank" rel="noopener noreferrer">Установщик</a> выбирает <code>prek</code>, затем <code>pre-commit</code></td>
 <td>Проверять реальный хук нужного Git-каталога. Установка отдельна от запуска линтера</td>
 </tr>
 <tr>
 <td>Индекс</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.pre-commit-config.yaml" target="_blank" rel="noopener noreferrer">Конфигурация</a> всегда запускает Gitleaks и применимые проверки</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.pre-commit-config.yaml" target="_blank" rel="noopener noreferrer">Конфигурация</a> всегда запускает Gitleaks и применимые проверки</td>
 <td>Коммит возможен только для того же проверенного дерева и подтверждённой роли</td>
 </tr>
 <tr>
@@ -2150,14 +2156,14 @@ SHA, общий Git-каталог, файлы, включая игнориру�
 </tr>
 <tr>
 <td>CI</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">Workflow</a> на <code>push</code> и <code>pull_request</code> проверяет README и Markdown</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">Workflow</a> на <code>push</code> и <code>pull_request</code> проверяет README и Markdown</td>
 <td>Проверять компоненты, платформу, обязательные события и последнее выполнение на точной ревизии</td>
 </tr>
 </tbody>
 </table></div>
 <p><code>prek</code> исполняет конфигурацию хука. Она вызывает <code>task gitleaks:index:scan</code>,
 markdownlint-cli2, yamllint, ShellCheck, shfmt и Hadolint по их условиям.
-В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_git.py" target="_blank" rel="noopener noreferrer">команде коммита</a> есть самостоятельная
+В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_git.py" target="_blank" rel="noopener noreferrer">команде коммита</a> есть самостоятельная
 проверка Gitleaks. До и после сканирования сверяется <code>git write-tree</code>.
 Защитный хук запускает исходный <code>pre-commit</code> и снова сверяет индекс.
 После коммита проверяются дерево, автор, коммитер и ветка. Такой повтор
@@ -2230,6 +2236,10 @@ merge не мешает подтвердить первый по его PR и и
 <tr>
 <td>Создание MR могло состояться</td>
 <td>Найти и подтвердить тот же объект. Отсутствие в списке не освобождает место</td>
+</tr>
+<tr>
+<td>Создание обычного MR отклонено без эффекта</td>
+<td>По Q24 после устранения причины и сверки допуска разрешить одну отправку с новым ключом в том же резерве. При втором отказе передать разбор владельцу</td>
 </tr>
 <tr>
 <td>Допуск отозван, обычный MR никогда не создавался</td>
@@ -2332,9 +2342,9 @@ merge не мешает подтвердить первый по его PR и и
 охватывает 19 парных опытов на 16 исправлениях. На 14 доступных слитых
 PR из <code>ai/*</code> совпали деревья исходной ветки и результата rebase.
 Это подтверждает наблюдаемый результат для выборки. <a href="#model">Модель двух задач</a>
-перебирает 412 состояний и 490 переходов, <a href="#recovery">модель восстановления</a>
+перебирает 1140 состояний и 1346 переходов, <a href="#recovery">модель восстановления</a>
 — 912 состояний и 4046 переходов. Ослабление условий даёт соответственно
-11 и 16 контрпримеров. Модели не проверяют атомарность файловой системы,
+14 и 16 контрпримеров. Модели не проверяют атомарность файловой системы,
 фактическую защиту GitHub и изоляцию процессов.</p>
 <p>При реализации повторить трассы через публичные входы компонентов,
 журналы и следующие два такта. Проверять итоговые объекты и число эффектов.
@@ -2555,7 +2565,7 @@ Apps, защиту ветки и правила выпуска. Сторонни
 источниками идей. Запуск второго Scheduler на другой машине вне границ.
 Новые адаптеры, альтернативные профили и их имитации не требуются.</p>
 <div class="article-end"><a class="" href="#proposal">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="map" id="map" hidden><h1>Как устроена автономная разработка ai-toolchain</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#map--что-делает-bootstrap">Что делает bootstrap</a><a class="level3" href="#map--что-получает-opencode-api">Что получает OpenCode API</a><a class="level2" href="#map--как-работает-таймер">Как работает таймер</a><a class="level2" href="#map--где-искать-код">Где искать код</a><a class="level2" href="#map--где-хранится-состояние">Где хранится состояние</a><a class="level2" href="#map--как-продолжается-работа">Как продолжается работа</a><a class="level2" href="#map--что-пока-в-проекте">Что пока в проекте</a><a class="level2" href="#map--как-устроен-проект-autodev">Как устроен проект autodev</a></details>
-<p><strong>Сейчас основной код находится в <a href="https://github.com/saksonovdev/ai-toolchain/tree/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts" target="_blank" rel="noopener noreferrer"><code>hack/scripts/</code></a>.</strong>
+<p><strong>Сейчас основной код находится в <a href="https://github.com/saksonovdev/ai-toolchain/tree/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts" target="_blank" rel="noopener noreferrer"><code>hack/scripts/</code></a>.</strong>
 На одном Mac OpenCode хранит расписание и сессии, Python проверяет
 условия и выбирает действия, а GitHub хранит очередь, ветки, PR и проверки.
 Правила для агентов дополняют программные проверки. По одному каталогу
@@ -2595,10 +2605,10 @@ Apps, защиту ветки и правила выпуска. Сторонни
 Scheduler не требуется.</p>
 <h2 id="map--что-делает-bootstrap">Что делает bootstrap</h2>
 <p><code>task workspace:environment:bootstrap</code> — интерактивная последовательность
-из <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">пяти команд</a>. Нужны уже установленные
+из <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">пяти команд</a>. Нужны уже установленные
 инструменты, работающий сервис OpenCode V2, доступ к модели, чистый клон
 и две установленные в GitHub Apps. Порядок подготовки —
-в <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">инструкции для нового Mac</a>.</p>
+в <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">инструкции для нового Mac</a>.</p>
 <div class="tablebox" tabindex="0"><table class="cols-3">
 <thead>
 <tr>
@@ -2648,7 +2658,7 @@ Scheduler не требуется.</p>
 отсутствие <code>pending</code>, открытых PR и дополнительных допускающих лиц.
 <code>enabled: true</code> разрешает выбор, но у каждой задачи нужен свой допуск.</p>
 <h3 id="map--что-получает-opencode-api">Что получает OpenCode API</h3>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">Функция <code>oc()</code></a> запускает <code>opencode api</code>
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">Функция <code>oc()</code></a> запускает <code>opencode api</code>
 с методом, путём и при необходимости JSON в <code>--data</code>. Проект не устанавливает
 плагин или набор определений агентов в <code>opencode.json</code>.</p>
 <ol>
@@ -2665,13 +2675,13 @@ Scheduler не требуется.</p>
 выдачи <code>reconciliation.resume()</code> обращается к сессии исполнителя.
 Новый исполнитель появляется отдельно через <code>opencode run</code>.</li>
 </ol>
-<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/templates/agents/implement-issue.json" target="_blank" rel="noopener noreferrer">шаблоне</a> есть
+<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/templates/agents/implement-issue.json" target="_blank" rel="noopener noreferrer">шаблоне</a> есть
 таймер с тем же именем для другого режима. <code>bootstrap</code> не импортирует
 этот JSON: <code>workspace.action()</code> собирает команду программно.</p>
 <h2 id="map--как-работает-таймер">Как работает таймер</h2>
 <p>Каждые 15 минут (<code>Europe/Moscow</code>) OpenCode исполняет <strong>одну shell-команду</strong>.
 В ней сохранены абсолютный путь к клону и копия
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer"><code>branch-check.py</code></a>.
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer"><code>branch-check.py</code></a>.
 Системный Python сверяет SHA и защиту <code>main</code> через публичный API GitHub.
 При отказе код из клона не запускается. Затем shell проверяет ветку,
 чистоту и неизменность <code>HEAD</code>. Последняя строка действия:</p>
@@ -2681,7 +2691,7 @@ Scheduler не требуется.</p>
 при каждом входе. У <code>branch-check.py</code> другая граница обновления:
 замена файла не заменяет текст внутри OpenCode. Новая версия генератора
 может отвергнуть прежнее действие при сверке. Для перехода предусмотрено
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">обновление существующего действия</a>
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">обновление существующего действия</a>
 с сохранением ID. Запуск второго таймера создаст конкурента.</p>
 <p><code>tick()</code> сначала проверяет незавершённую выдачу. Когда разработка включена
 и у попытки есть <code>issue_id</code> без <code>retry</code>, управление сразу уходит в
@@ -2705,47 +2715,47 @@ CLI. Это версии наблюдения, а не минимальные т
 <tbody>
 <tr>
 <td>Где определены команды?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/Taskfile.yml" target="_blank" rel="noopener noreferrer">Taskfile.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">workspace.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/agents.yml" target="_blank" rel="noopener noreferrer">agents.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/github.yml" target="_blank" rel="noopener noreferrer">github.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/python-cli.sh" target="_blank" rel="noopener noreferrer">python-cli.sh</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/Taskfile.yml" target="_blank" rel="noopener noreferrer">Taskfile.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">workspace.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/agents.yml" target="_blank" rel="noopener noreferrer">agents.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/github.yml" target="_blank" rel="noopener noreferrer">github.yml</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/python-cli.sh" target="_blank" rel="noopener noreferrer">python-cli.sh</a></td>
 </tr>
 <tr>
 <td>Кто выбирает задачу?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">workspace.py</a>: <code>configure</code>, <code>tick</code>, <code>online</code>, <code>launch</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">agent_workflows.py</a>: <code>select</code>, <code>handle</code>, <code>worker</code>, <code>completed</code></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">workspace.py</a>: <code>configure</code>, <code>tick</code>, <code>online</code>, <code>launch</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">agent_workflows.py</a>: <code>select</code>, <code>handle</code>, <code>worker</code>, <code>completed</code></td>
 </tr>
 <tr>
 <td>Кто проверяет право и состояние?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_issues.py" target="_blank" rel="noopener noreferrer">gh_issues.py</a>: <code>admission</code>, снимок issue, обсуждения и связи. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_approvers.py" target="_blank" rel="noopener noreferrer">gh_approvers.py</a>: проверка списка прав. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>: обязанности ролей, в том числе трактовка указаний людей</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_issues.py" target="_blank" rel="noopener noreferrer">gh_issues.py</a>: <code>admission</code>, снимок issue, обсуждения и связи. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_approvers.py" target="_blank" rel="noopener noreferrer">gh_approvers.py</a>: проверка списка прав. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>: обязанности ролей, в том числе трактовка указаний людей</td>
 </tr>
 <tr>
 <td>Что делает команда GitHub?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh-cli.sh" target="_blank" rel="noopener noreferrer">gh-cli.sh</a> → <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh-cli.py" target="_blank" rel="noopener noreferrer">gh-cli.py</a> → <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">gh_runtime.py</a>: <code>workflow</code>, <code>execute</code>, выбор App, Keychain и HTTP. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_api.py" target="_blank" rel="noopener noreferrer">gh_api.py</a>: границы API, страницы и <code>before_write</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/http_transport.py" target="_blank" rel="noopener noreferrer">http_transport.py</a>: соединение и прокси</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh-cli.sh" target="_blank" rel="noopener noreferrer">gh-cli.sh</a> → <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh-cli.py" target="_blank" rel="noopener noreferrer">gh-cli.py</a> → <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">gh_runtime.py</a>: <code>workflow</code>, <code>execute</code>, выбор App, Keychain и HTTP. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_api.py" target="_blank" rel="noopener noreferrer">gh_api.py</a>: границы API, страницы и <code>before_write</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/http_transport.py" target="_blank" rel="noopener noreferrer">http_transport.py</a>: соединение и прокси</td>
 </tr>
 <tr>
 <td>Где защита от повторов?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">reconciliation.py</a>: <code>guarded_write</code>, <code>recover_effect</code>, <code>choose</code>, <code>resume</code>, <code>confirm_merge</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/local_config.py" target="_blank" rel="noopener noreferrer">local_config.py</a>: снимки и блокировки. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/recovery.py" target="_blank" rel="noopener noreferrer">recovery.py</a>: сроки повторных чтений</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">reconciliation.py</a>: <code>guarded_write</code>, <code>recover_effect</code>, <code>choose</code>, <code>resume</code>, <code>confirm_merge</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/local_config.py" target="_blank" rel="noopener noreferrer">local_config.py</a>: снимки и блокировки. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/recovery.py" target="_blank" rel="noopener noreferrer">recovery.py</a>: сроки повторных чтений</td>
 </tr>
 <tr>
 <td>Где коммит, push и PR?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_git.py" target="_blank" rel="noopener noreferrer">gh_git.py</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_history.py" target="_blank" rel="noopener noreferrer">gh_history.py</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_pr.py" target="_blank" rel="noopener noreferrer">gh_pr.py</a>: история, публикация, обсуждения, <code>gates</code> и <code>merge</code></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_git.py" target="_blank" rel="noopener noreferrer">gh_git.py</a>, <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_history.py" target="_blank" rel="noopener noreferrer">gh_history.py</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_pr.py" target="_blank" rel="noopener noreferrer">gh_pr.py</a>: история, публикация, обсуждения, <code>gates</code> и <code>merge</code></td>
 </tr>
 <tr>
 <td>Где ревью и аварийная сверка?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_review.py" target="_blank" rel="noopener noreferrer">gh_review.py</a>: <code>publish</code>, <code>finish</code>, <code>verify</code>, <code>recover</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/review_recovery.py" target="_blank" rel="noopener noreferrer">review_recovery.py</a>: отдельное завершение с отказом и аудит</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_review.py" target="_blank" rel="noopener noreferrer">gh_review.py</a>: <code>publish</code>, <code>finish</code>, <code>verify</code>, <code>recover</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/review_recovery.py" target="_blank" rel="noopener noreferrer">review_recovery.py</a>: отдельное завершение с отказом и аудит</td>
 </tr>
 <tr>
 <td>Кто проверяет результат?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">CI GitHub Actions</a> проверяет README и Markdown при <code>push</code> и <code>pull_request</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.py</a>: <code>ci</code> и <code>assess</code>. <a href="https://github.com/saksonovdev/ai-toolchain/tree/540da9db80c7bae8d969f26681dd70b36327dd26/hack/tests" target="_blank" rel="noopener noreferrer">Python-тесты</a> запускаются отдельно. Включение их в Actions — задача №37</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">CI GitHub Actions</a> проверяет README и Markdown при <code>push</code> и <code>pull_request</code>. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.py</a>: <code>ci</code> и <code>assess</code>. <a href="https://github.com/saksonovdev/ai-toolchain/tree/e372868e845005f2b00c06d9fb96890761038de4/hack/tests" target="_blank" rel="noopener noreferrer">Python-тесты</a> запускаются отдельно. Включение их в Actions — задача №37</td>
 </tr>
 <tr>
 <td>Какие части необязательны для таймера?</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/owner/IssueApproval.swift" target="_blank" rel="noopener noreferrer">IssueApproval.swift</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_issue_batch.py" target="_blank" rel="noopener noreferrer">gh_issue_batch.py</a> нужны отдельному приложению владельца. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/tg-cli.py" target="_blank" rel="noopener noreferrer">tg-cli.py</a> обслуживает Telegram</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/owner/IssueApproval.swift" target="_blank" rel="noopener noreferrer">IssueApproval.swift</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_issue_batch.py" target="_blank" rel="noopener noreferrer">gh_issue_batch.py</a> нужны отдельному приложению владельца. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/tg-cli.py" target="_blank" rel="noopener noreferrer">tg-cli.py</a> обслуживает Telegram</td>
 </tr>
 </tbody>
 </table></div>
 <p>В <code>hack/scripts/</code> на срезе 22 файла Python, включая Telegram и тестовый
 сценарий выпуска. В <code>hack/tests/</code> — 17 файлов Python. Начать чтение удобно
-с <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/tests/test_workspace.py" target="_blank" rel="noopener noreferrer">тестов рабочего места</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/tests/test_agent_workflows.py" target="_blank" rel="noopener noreferrer">выдачи</a> и
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/tests/test_reconciliation.py" target="_blank" rel="noopener noreferrer">продолжения</a>.</p>
+с <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/tests/test_workspace.py" target="_blank" rel="noopener noreferrer">тестов рабочего места</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/tests/test_agent_workflows.py" target="_blank" rel="noopener noreferrer">выдачи</a> и
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/tests/test_reconciliation.py" target="_blank" rel="noopener noreferrer">продолжения</a>.</p>
 <h2 id="map--где-хранится-состояние">Где хранится состояние</h2>
 <p>Локальный <code>Store</code> читает <code>.local/config/&lt;имя&gt;/manifest.json</code>. Писатель
 берёт <code>flock</code> на отдельном <code>manifest.json.lock</code>, сверяет версию и атомарно
@@ -3212,7 +3222,7 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 <h2 id="queue--открытые-изменения-openspec">Открытые изменения OpenSpec</h2>
 <p>В <code>main</code> <strong>212 из 245</strong> пунктов отмечены выполненными. В восьми изменениях
 отмечены все пункты, в девяти осталось 33. Галочки не переносят требования
-в <code>openspec/specs/</code>: там пока только <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/specs/project-practices/spec.md" target="_blank" rel="noopener noreferrer">project-practices</a>.
+в <code>openspec/specs/</code>: там пока только <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/specs/project-practices/spec.md" target="_blank" rel="noopener noreferrer">project-practices</a>.
 В 17 изменениях — 23 файла требований по 19 областям.
 В таблице слева ссылка на полный список задач; «→» означает связь
 с дальнейшей работой, а не наличие готовой спецификации этой работы.</p>
@@ -3226,87 +3236,87 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 </thead>
 <tbody>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/bootstrap-ci/tasks.md" target="_blank" rel="noopener noreferrer">bootstrap-ci</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/bootstrap-ci/tasks.md" target="_blank" rel="noopener noreferrer">bootstrap-ci</a></td>
 <td style="text-align:right">4/5</td>
 <td>№1 → №13, №37, №54. Подтверждение 2.3 найдено. Новые проверки описать отдельно.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/github-apps-workflow/tasks.md" target="_blank" rel="noopener noreferrer">github-apps-workflow</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/github-apps-workflow/tasks.md" target="_blank" rel="noopener noreferrer">github-apps-workflow</a></td>
 <td style="text-align:right">38/39</td>
 <td>№3 → №13; №28 только локально. Импорт 3.3 состоялся через PR №4.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/ai-toolchain-roadmap/tasks.md" target="_blank" rel="noopener noreferrer">ai-toolchain-roadmap</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/ai-toolchain-roadmap/tasks.md" target="_blank" rel="noopener noreferrer">ai-toolchain-roadmap</a></td>
 <td style="text-align:right">77/101</td>
 <td>№3, №5, №6, №11 → №13–19. Разбор всех 24 пунктов ниже. Не архивировать целиком.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/separate-book-and-project-docs/tasks.md" target="_blank" rel="noopener noreferrer">separate-book-and-project-docs</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/separate-book-and-project-docs/tasks.md" target="_blank" rel="noopener noreferrer">separate-book-and-project-docs</a></td>
 <td style="text-align:right">14/14</td>
 <td>Импорт №3. Сохранить разные входы в книгу и авторский процесс. Сверить с Guide, README и Landing до архива.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/standardize-local-integration-config/tasks.md" target="_blank" rel="noopener noreferrer">standardize-local-integration-config</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/standardize-local-integration-config/tasks.md" target="_blank" rel="noopener noreferrer">standardize-local-integration-config</a></td>
 <td style="text-align:right">24/24</td>
 <td>Импорт №3. Сохранить границу данных машин и переносимых инструкций. Проверить актуальные имена после №24.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-release-assessment/tasks.md" target="_blank" rel="noopener noreferrer">add-release-assessment</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-release-assessment/tasks.md" target="_blank" rel="noopener noreferrer">add-release-assessment</a></td>
 <td style="text-align:right">4/4</td>
 <td>Импорт №3, оценка PR №2 → №11, №52. Не создавать повторную реализацию оценки.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-scheduler/tasks.md" target="_blank" rel="noopener noreferrer">add-development-scheduler</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-scheduler/tasks.md" target="_blank" rel="noopener noreferrer">add-development-scheduler</a></td>
 <td style="text-align:right">8/8</td>
 <td>Импорт №3, уточнения №6, №9 → №12, №43, №50. Подтверждён только одиночный режим.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-issue-approval/tasks.md" target="_blank" rel="noopener noreferrer">add-issue-approval</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-issue-approval/tasks.md" target="_blank" rel="noopener noreferrer">add-issue-approval</a></td>
 <td style="text-align:right">4/5</td>
 <td>№20. Осталась отдельная живая приёмка владельцем. Не заменять наличием реакций.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-workspace-bootstrap/tasks.md" target="_blank" rel="noopener noreferrer">add-workspace-bootstrap</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-workspace-bootstrap/tasks.md" target="_blank" rel="noopener noreferrer">add-workspace-bootstrap</a></td>
 <td style="text-align:right">4/5</td>
 <td>№22 → №38, №50. Осталась приёмка на новой машине без конкурирующего запуска.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/resolve-review-threads/tasks.md" target="_blank" rel="noopener noreferrer">resolve-review-threads</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/resolve-review-threads/tasks.md" target="_blank" rel="noopener noreferrer">resolve-review-threads</a></td>
 <td style="text-align:right">5/6</td>
 <td>№24, №26. Нужна запись о живой проверке после PR №27 на PR №23. Слияние само по себе её не доказывает.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-release-automation/tasks.md" target="_blank" rel="noopener noreferrer">add-release-automation</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-release-automation/tasks.md" target="_blank" rel="noopener noreferrer">add-release-automation</a></td>
 <td style="text-align:right">4/6</td>
 <td>№11 → №13, №14, №52. Остались приёмка конкретного SHA и отдельно разрешённая публикация.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-recovery/tasks.md" target="_blank" rel="noopener noreferrer">add-development-recovery</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-recovery/tasks.md" target="_blank" rel="noopener noreferrer">add-development-recovery</a></td>
 <td style="text-align:right">6/6</td>
 <td>№30, пояснения №32. Перенять разделение отказов. Срок для общей квоты — дополнительная работа.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-reconciliation/tasks.md" target="_blank" rel="noopener noreferrer">add-development-reconciliation</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-reconciliation/tasks.md" target="_blank" rel="noopener noreferrer">add-development-reconciliation</a></td>
 <td style="text-align:right">5/5</td>
 <td>№33 → №40, №42, №48, №53. Сверить все последующие уточнения и общий ключ эффекта до архива.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/recover-failed-review/tasks.md" target="_blank" rel="noopener noreferrer">recover-failed-review</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/recover-failed-review/tasks.md" target="_blank" rel="noopener noreferrer">recover-failed-review</a></td>
 <td style="text-align:right">5/6</td>
 <td>№42 → №48, №56. Подтверждение ревью и CI PR №45 найдено.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/distinguish-review-base/tasks.md" target="_blank" rel="noopener noreferrer">distinguish-review-base</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/distinguish-review-base/tasks.md" target="_blank" rel="noopener noreferrer">distinguish-review-base</a></td>
 <td style="text-align:right">4/5</td>
 <td>№48 → №40, №56. Подтверждение ревью и CI PR №49 найдено.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/fix-development-workspace-status/tasks.md" target="_blank" rel="noopener noreferrer">fix-development-workspace-status</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/fix-development-workspace-status/tasks.md" target="_blank" rel="noopener noreferrer">fix-development-workspace-status</a></td>
 <td style="text-align:right">3/3</td>
 <td>№38. Сверить итог совместно с <code>add-workspace-bootstrap</code> по области <code>workspace-bootstrap</code>.</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/retire-stalled-approval/tasks.md" target="_blank" rel="noopener noreferrer">retire-stalled-approval</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/retire-stalled-approval/tasks.md" target="_blank" rel="noopener noreferrer">retire-stalled-approval</a></td>
 <td style="text-align:right">3/3</td>
 <td>№53 → №40, №56. Сохранить границу аварийного режима. Не принимать новый формат ответа за действующий.</td>
 </tr>
@@ -3362,7 +3372,7 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 </tbody>
 </table></div>
 <p><strong>24 в дорожной карте</strong> — все открытые строки на указанной базе.
-Номера строк относятся к <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/ai-toolchain-roadmap/tasks.md" target="_blank" rel="noopener noreferrer">tasks.md</a>.</p>
+Номера строк относятся к <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/ai-toolchain-roadmap/tasks.md" target="_blank" rel="noopener noreferrer">tasks.md</a>.</p>
 <div class="tablebox" tabindex="0"><table class="cols-3">
 <thead>
 <tr>
@@ -3433,7 +3443,7 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 инцидента без журнала. Пока попытка <code>pending</code>, второй исполнитель исключён.</li>
 <li><strong>После освобождения очереди — бюджет GitHub B1–B3.</strong> Это порядок
 технических зависимостей, не команда планировщику. Сейчас
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">выбор</a> идёт по возрастанию номера
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">выбор</a> идёт по возрастанию номера
 с пропуском пауз, задач без сигнала и со связанным открытым PR.
 Зависимости №43, №44 и №47 сам этот фильтр не проверяет.</li>
 <li><strong>Выделить CLI и границы срезов.</strong> После B3 — общая библиотека
@@ -3446,7 +3456,7 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 №50 к именам. №56 — отдельное упрощение уже допустимого отрицательного
 завершения. №44 требует разрешить противоречие для занятого места MR.</li>
 <li><strong>Сохранить выпуск отдельной целью.</strong> №13 и №14 — прямые препятствия
-для v0.1.0. В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/releases/v0.1.0/review.md" target="_blank" rel="noopener noreferrer">таблице</a> 3 страницы
+для v0.1.0. В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/releases/v0.1.0/review.md" target="_blank" rel="noopener noreferrer">таблице</a> 3 страницы
 ждут повторного просмотра, 1 на ревью, 29 не просмотрены. После решений
 владельца нужна приёмка чистого SHA. Внедрение всех стадий RFC,
 доски и второго маршрута не включать в критерии первого выпуска.</li>
@@ -3524,7 +3534,7 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 <div class="article-end"><a class="" href="#queue">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="protocol" id="protocol" hidden><h1>Протокол контроллера</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#protocol--как-читать-состояние">Как читать состояние</a><a class="level2" href="#protocol--сроки-для-испытаний">Сроки для испытаний</a><a class="level2" href="#protocol--переходы">Переходы</a><a class="level2" href="#protocol--право-на-единственный-mr">Право на единственный MR</a><a class="level2" href="#protocol--что-сохранять-и-как-сверять">Что сохранять и как сверять</a><a class="level2" href="#protocol--как-согласовать-квоту-и-отправку">Как согласовать квоту и отправку</a><a class="level2" href="#protocol--как-закончить-прерванное-ревью">Как закончить прерванное ревью</a><a class="level2" href="#protocol--как-сверять-ci-и-завершать-наблюдение">Как сверять CI и завершать наблюдение</a><a class="level2" href="#protocol--памятка-по-потерянному-ответу">Памятка по потерянному ответу</a></details>
 <p>Приложение к <a href="#design">RFC</a> и <a href="#iteration">стандарту итерации</a>.
 Это проект формата и переходов, не команды
-оператора. Для действующей системы см. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">сверку</a>.</p>
+оператора. Для действующей системы см. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">сверку</a>.</p>
 <p><strong>Инвариант:</strong> для каждого незавершённого объекта есть один ответственный,
 причина, последнее доказательство, разрешённый следующий шаг и время
 следующего наблюдения. Система либо делает этот шаг, либо объясняет
@@ -3801,6 +3811,12 @@ Task tg:* → tools/tg-cli/   ← только привязки и провер�
 <td>Подтверждены база и допуск; получен новый резерв, свой резерв ремонта или право обновить тот же MR</td>
 <td>Контроллер сверяет владельца места и ревизию до отправки</td>
 <td>T3; неизвестный исход удерживает место</td>
+</tr>
+<tr>
+<td><code>publishing → ready-for-mr</code> для обычного MR</td>
+<td>Первый отказ без эффекта доказан, причина устранена, допуск действует</td>
+<td>Контроллер меняет ключ один раз внутри <code>held(A)</code> по Q24</td>
+<td>T3 при неизвестном исходе; после второго отказа <code>blocked</code>, T6</td>
 </tr>
 <tr>
 <td><code>publishing → ready-for-mr</code> для ремонта</td>
@@ -4144,6 +4160,19 @@ PR и историю своей операции. У места одноврем
 переход не разрешают.</li>
 <li><strong>Решено без слияния.</strong> Только для обычного <code>held(A)</code> с собственным
 MR действует отдельный переход <a href="#protocol--решено-без-слияния">Q22</a>.</li>
+<li><strong>Создание обычного MR отклонено (Q24).</strong> Сохранить <code>held(A)</code>.
+Подтвердить по контракту метода и ответу на исходный запрос,
+что эффекта не было. Сверить всю историю, включая закрытые MR,
+остановку прежнего писателя и отсутствие неопределённых операций.
+После устранения причины проверить неизменность задачи, действующий
+допуск, базу, дерево и права. Одной транзакцией по ожидаемой ревизии
+сохранить отказ и доказательство исправления, погасить старый ключ,
+сменить ревизию и выдать один новый ключ той же попытке.
+Повторное чтение этого решения не даёт ещё одного ключа. Перед
+отправкой заново проверить условия. При втором отказе остановить
+отправки, сохранить резерв и запросить разбор по T6. Отзыв допуска
+сам по себе места не освобождает. При неизвестном исходе любой
+отправки запрещены смена ключа и повтор. Для ремонта действует п. 5.</li>
 </ol>
 <p>При потере ответа перечитать ревизию, журнал операции и внешние факты.
 Нельзя по отсутствию MR заключить, что место свободно. Окончательный
@@ -4452,7 +4481,7 @@ suite, run, номер попытки и job. Два <code>lint</code> разн�
 Одинаковы для книги, автоматизации, обычного и возобновлённого пути.
 Приоритетнее раннего варианта, который ограничивал только слияния.
 Пока новые механизмы не приняты, применяются
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">действующие правила</a>. Этот документ не разрешает
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">действующие правила</a>. Этот документ не разрешает
 менять рабочую машину, включать CD или удалять ветки.</p>
 <p><strong>Один MR на все маршруты autodev в репозитории.</strong> После отдельной приёмки
 второго маршрута независимые задачи можно готовить параллельно
@@ -4567,7 +4596,7 @@ Git Cleanup — отдельная операция после CD.</p>
 <tbody>
 <tr>
 <td>Guide</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/src/content/INDEX.md" target="_blank" rel="noopener noreferrer">Книга</a>, применимые <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/README.md" target="_blank" rel="noopener noreferrer">инструкции авторов</a>, команды и ожидаемые результаты</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/src/content/INDEX.md" target="_blank" rel="noopener noreferrer">Книга</a>, применимые <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/README.md" target="_blank" rel="noopener noreferrer">инструкции авторов</a>, команды и ожидаемые результаты</td>
 </tr>
 <tr>
 <td>README</td>
@@ -4575,7 +4604,7 @@ Git Cleanup — отдельная операция после CD.</p>
 </tr>
 <tr>
 <td>Landing</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/src/content/README.md" target="_blank" rel="noopener noreferrer">Главная сайта</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/src/mkdocs/mkdocs.yml" target="_blank" rel="noopener noreferrer">навигация</a>: первый шаг, файлы и рабочий переход к оглавлению</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/src/content/README.md" target="_blank" rel="noopener noreferrer">Главная сайта</a> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/src/mkdocs/mkdocs.yml" target="_blank" rel="noopener noreferrer">навигация</a>: первый шаг, файлы и рабочий переход к оглавлению</td>
 </tr>
 </tbody>
 </table></div>
@@ -4583,7 +4612,7 @@ Git Cleanup — отдельная операция после CD.</p>
 «актуально: проверенное утверждение и причина». Для правки ошибок
 GitHub Apps обновляется справочник автора. Если пользовательский запуск
 сайта и первый шаг не затронуты, сверить их фактически, без формальных
-правок текста. Соблюдать <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/decisions/0002-repository-structure.md" target="_blank" rel="noopener noreferrer">разделение книги и документации</a>.</p>
+правок текста. Соблюдать <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/decisions/0002-repository-structure.md" target="_blank" rel="noopener noreferrer">разделение книги и документации</a>.</p>
 <h2 id="iteration--как-доказать-корректность-по-построению">Как доказать корректность по построению</h2>
 <p>Пусть <code>S</code> — согласованный снимок, <code>E</code> — проверенное событие, <code>P</code> —
 предусловие, <code>T</code> — переход, <code>I</code> — инвариант. Для каждого перехода
@@ -4692,6 +4721,10 @@ GitHub Apps обновляется справочник автора. Если �
 без проверки самого запуска. Если отчёт недоступен, сохранять
 обязательство и место. Итоговый CI и локальная активация — разные факты.</li>
 </ol>
+<p>При доказанном отказе создать обычный MR проверить исправление причины
+и допуск. Без освобождения места разрешить одну отправку с новым ключом
+по <a href="#protocol--право-на-единственный-mr">Q24</a>. При втором отказе
+остановиться для разбора. Неизвестный результат требует сверки.</p>
 <h3 id="iteration--два-слияния-подряд">Два слияния подряд</h3>
 <p>GitHub принял merge A, ответ потерялся. К моменту сверки <code>main</code> уже
 содержит внешний merge B. Запрос A больше не отправлять.</p>
@@ -4746,7 +4779,7 @@ GitHub Apps обновляется справочник автора. Если �
 <p>Целевой контроллер в изоляции без ключей Apps получает только точный
 проверенный снимок <code>main</code>. Собирает локальный сайт и комплект инструментов
 версии. Сохраняет SHA, дерево, версии зависимостей, идентификатор образа
-и отпечаток комплекта. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/mkdocs.md" target="_blank" rel="noopener noreferrer">Текущая сборка</a>
+и отпечаток комплекта. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/mkdocs.md" target="_blank" rel="noopener noreferrer">Текущая сборка</a>
 использует изменяемый <code>ai-toolchain:site</code>; одного этого тега недостаточно.
 Не подменять им активную версию во время проверки.</p>
 <p>До активации проверить ответ главной, переход к оглавлению и учебным
@@ -4805,7 +4838,7 @@ SHA и отсутствие пользовательских, неучтённы
 не меняет границу доверия, порядок выдачи или число разрешённых исполнителей.</p>
 <p>Решение владельца для <a href="#design">RFC</a>, 27 декабря 2026 года. Имена
 и команды ниже — цель миграции после этапа B. Для действующей установки
-используйте <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">инструкцию рабочего места</a>.</p>
+используйте <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">инструкцию рабочего места</a>.</p>
 <p><a href="#cli--за-что-отвечает-каждый-каталог">Каталоги</a> · <a href="#cli--как-меняются-команды">Команды</a> ·
 <a href="#cli--из-какого-дерева-запускать-код">Доверие</a> ·
 <a href="#cli--как-перейти-по-одному-mr">Перенос</a> ·
@@ -4869,7 +4902,7 @@ CLI не входит в импорт Python. <code>tools/lib/</code> — биб
 </tbody>
 </table></div>
 <p>Перенос <code>tg-cli</code> внутри проекта не решает вопрос о самостоятельном
-продукте, языке и публикации из <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/ai-toolchain-roadmap/tasks.md#14-оценка-tg-cli-как-самостоятельного-инструмента" target="_blank" rel="noopener noreferrer">этапа 14</a>.
+продукте, языке и публикации из <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/ai-toolchain-roadmap/tasks.md#14-оценка-tg-cli-как-самостоятельного-инструмента" target="_blank" rel="noopener noreferrer">этапа 14</a>.
 При внедрении заменить устаревающее указание пути в плане, сохранив
 сам вопрос. Для интерфейса владельца на Swift проверить протокол обмена
 и инструкции. Его перенос или выдача новых прав не нужны.</p>
@@ -4914,8 +4947,8 @@ CLI не входит в импорт Python. <code>tools/lib/</code> — биб
 <h2 id="cli--как-меняются-команды">Как меняются команды</h2>
 <p>Один модуль <code>.tasks/autodev.yml</code> заменяет <code>.tasks/workspace.yml</code>
 и <code>.tasks/agents.yml</code>. Команды <code>gh:*</code> и <code>tg:*</code> сохраняют интерфейс.
-В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">первом</a> модуле сейчас 14 команд,
-во <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/agents.yml" target="_blank" rel="noopener noreferrer">втором</a> — пять двухрежимных. В одном
+В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/workspace.yml" target="_blank" rel="noopener noreferrer">первом</a> модуле сейчас 14 команд,
+во <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/agents.yml" target="_blank" rel="noopener noreferrer">втором</a> — пять двухрежимных. В одном
 клоне два действия совпадают. Предложенная карта даёт 17 команд одного
 клона и пять явных команд двух копий. Старых Task-алиасов нет.</p>
 <div class="tablebox" tabindex="0"><table class="cols-3">
@@ -5055,8 +5088,8 @@ ai-toolchain.worktrees/
 и до нового контроллера. Каждый шаг заканчивается проверяемой <code>main</code>.
 Имена M1–M8 обозначают <a href="#tests--m-миграция-cli">испытания</a>.</p>
 <ol>
-<li><strong>Библиотека и проверки.</strong> Обновить <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/CONVENTIONS.md" target="_blank" rel="noopener noreferrer">конвенции</a>
-и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/content/CONVENTIONS.md" target="_blank" rel="noopener noreferrer">правило для авторских инструментов</a>.
+<li><strong>Библиотека и проверки.</strong> Обновить <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/CONVENTIONS.md" target="_blank" rel="noopener noreferrer">конвенции</a>
+и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/content/CONVENTIONS.md" target="_blank" rel="noopener noreferrer">правило для авторских инструментов</a>.
 Сверить ADR-0002 и ADR-0003. Перенести общие модули с их тестами.
 Завести единый <code>task tools:tests:run</code> и подключить его к приёмке
 выпуска и CI с учётом №37. Включить <code>tools/**/*.md</code> в <code>task lint</code>.
@@ -5118,7 +5151,7 @@ fast-forward. Если это невозможно, смена интерфей�
 обязательный набор, пустой результат или подмена модулей блокируют приёмку.
 До переноса следующего набора его сценарии выполняются по прежнему пути.
 Сопоставить тесты до и после по результатам, а не только по общему числу.</p>
-<p>Проверить <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release-test.py" target="_blank" rel="noopener noreferrer">локальную приёмку</a>,
+<p>Проверить <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/release-test.py" target="_blank" rel="noopener noreferrer">локальную приёмку</a>,
 CI, инструкции и <a href="#sources">исследовательские скрипты</a>.
 Опыты на исторических SHA сохраняют старые пути внутри извлечённых снимков.
 Для текущей версии проверяются новые пути. Никакие файлы инструментов
@@ -5343,9 +5376,9 @@ Apps. Публичная App, чужой ID, иная область устан�
 определяют границу отказа до PATCH. Учесть итоговый код и тесты
 после поставки, в том числе <a href="#history--десять-трасс-завершения-ревью">трассы смены базы</a>.
 Не подменять им отдельные режимы
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/recover-failed-review/design.md" target="_blank" rel="noopener noreferrer">восстановления отказа</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/retire-stalled-approval/design.md" target="_blank" rel="noopener noreferrer">прежнего одобрения</a>
-и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/distinguish-review-base/design.md" target="_blank" rel="noopener noreferrer">различения баз</a>.
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/recover-failed-review/design.md" target="_blank" rel="noopener noreferrer">восстановления отказа</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/retire-stalled-approval/design.md" target="_blank" rel="noopener noreferrer">прежнего одобрения</a>
+и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/distinguish-review-base/design.md" target="_blank" rel="noopener noreferrer">различения баз</a>.
 <a href="https://github.com/saksonovdev/ai-toolchain/issues/56" target="_blank" rel="noopener noreferrer">№56</a> предлагает
 иной способ подтверждения аварийного <code>failure</code>. До его отдельной
 приёмки применять существующий формат. При изменении сохранить
@@ -5526,7 +5559,7 @@ PR другой задачи.</p>
 <li>Под исключительной блокировкой включить одну версию писателя
 и совместимый читатель. Старый писатель должен отказать до записи.
 После сбоя в любой точке либо видна прежняя целая версия, либо новая.
-Переход действия таймера — по <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">действующей процедуре</a>
+Переход действия таймера — по <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">действующей процедуре</a>
 с сохранением идентичности и периода.</li>
 <li>При дубле, потере доказательства, полномочий или расхождении остановить
 новые выдачи. Активные операции сверить совместимой версией. Откат
@@ -5539,12 +5572,12 @@ PR другой задачи.</p>
 </ol>
 <h2 id="rollout--где-закреплять-решения">Где закреплять решения</h2>
 <p>В <code>openspec/specs/</code> на исходном срезе приняты <code>project-practices</code>.
-Изменения <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-scheduler/proposal.md" target="_blank" rel="noopener noreferrer">планировщика</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-recovery/design.md" target="_blank" rel="noopener noreferrer">восстановления</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-development-reconciliation/design.md" target="_blank" rel="noopener noreferrer">сверки</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-workspace-bootstrap/proposal.md" target="_blank" rel="noopener noreferrer">рабочего места</a>,
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/github-apps-workflow/design.md" target="_blank" rel="noopener noreferrer">GitHub Apps</a> и
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-release-assessment/proposal.md" target="_blank" rel="noopener noreferrer">оценки выпуска</a> относятся
+Изменения <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-scheduler/proposal.md" target="_blank" rel="noopener noreferrer">планировщика</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-recovery/design.md" target="_blank" rel="noopener noreferrer">восстановления</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-development-reconciliation/design.md" target="_blank" rel="noopener noreferrer">сверки</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-workspace-bootstrap/proposal.md" target="_blank" rel="noopener noreferrer">рабочего места</a>,
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/github-apps-workflow/design.md" target="_blank" rel="noopener noreferrer">GitHub Apps</a> и
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-release-assessment/proposal.md" target="_blank" rel="noopener noreferrer">оценки выпуска</a> относятся
 к активным. Перед каждой поставкой проверить их статус и устранить
 пересечение требований. При принятии общей спецификации использовать
 изменение существующего требования вместо дублирования.</p>
@@ -5553,7 +5586,7 @@ PR другой задачи.</p>
 попыток при одном MR, проверкой дерева, доставкой и допуском по цели.
 Зафиксировать фактические условия включения каждой ступени. До принятия
 не вносить проект в
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/DECISIONS.md" target="_blank" rel="noopener noreferrer">реестр решений</a>. При архивировании сохранить
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/DECISIONS.md" target="_blank" rel="noopener noreferrer">реестр решений</a>. При архивировании сохранить
 рабочие ссылки на постоянные материалы и перенести только проверенное.</p>
 <div class="article-end"><a class="" href="#rollout">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="tasks" id="tasks" hidden><h1>Задачи реализации</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#tasks--1-бюджет-github-и-выделение-инструментов">1. Бюджет GitHub и выделение инструментов</a><a class="level3" href="#tasks--этап-b-квота-и-отправка">Этап B. Квота и отправка</a><a class="level3" href="#tasks--этап-m-инструменты-и-границы-срезов-после-b3">Этап M. Инструменты и границы срезов после B3</a><a class="level2" href="#tasks--2-контроль-одной-выдачи">2. Контроль одной выдачи</a><a class="level2" href="#tasks--3-ревью-и-завершение">3. Ревью и завершение</a><a class="level2" href="#tasks--4-изоляция-маршрутов">4. Изоляция маршрутов</a><a class="level2" href="#tasks--5-утверждённая-цель">5. Утверждённая цель</a><a class="level2" href="#tasks--6-сквозная-проверка">6. Сквозная проверка</a><a class="level2" href="#tasks--workflow-follow-up">Workflow follow-up</a></details>
 <p>Отметки относятся к проверенной реализации. Сценарии и критерии —
@@ -5652,6 +5685,8 @@ K1–K4, M4–M7, сохранность прежнего действия, пр
 проверить отказ без дизайна, аргумента, сценария и сверки документации.</li>
 <li>[ ] 3.6 Ввести резерв одного MR до первой отправки. Проверить U4
 на гонке, черновике, отмене до отправки и после доказанного отказа.
+По Q24 проверить продолжение после устранения причины отказа,
+предел одной новой отправки и сохранение резерва при перезапуске.
 Исключить отмену при неизвестном исходе или ранее созданном MR.</li>
 <li>[ ] 3.7 Привязать ревью и компонентный CI к точному дереву. Пройти
 U5 на новой базе и при rebase с другим итоговым SHA.</li>
@@ -5803,8 +5838,8 @@ GitHub. По U9 отличить внешний ремонт от второго
 </tr>
 <tr id="case-U4">
 <td>U4</td>
-<td>Открытый черновик, гонка резервов, отзыв до отправки либо после однозначного отказа, потеря ответа, закрытие PR без merge</td>
-<td>Нет второго MR. Отдельная отмена владельцем возвращает обычное место только при доказанной неотправке или отказе без эффекта. Пустой поиск, произвольный 4xx и закрытый PR не дают такого права</td>
+<td>Открытый черновик, гонка резервов, отзыв до отправки либо после отказа, закрытие PR без merge. С действующим допуском устранить причину отказа, прервать смену ключа до и после записи, повторить отказ. Потерять ответ на каждом вызове</td>
+<td>Нет второго MR. По Q24 после доказанного отказа без эффекта допустим один новый вызов в том же резерве без решения владельца. Второй отказ требует разбора. При неизвестности нет смены ключа. Отдельная отмена владельцем после отзыва требует доказательства неотправки или отказа без эффекта по всем намерениям. Пустой поиск, произвольный 4xx и закрытый PR недостаточны</td>
 </tr>
 <tr id="case-U5">
 <td>U5</td>
@@ -5886,25 +5921,31 @@ rebase остался только тест. При открытом issue и д
 <pre><code class="language-sh">python3 -I -B docs/agents/research/iteration-model.py
 </code></pre>
 <p>Для <a href="#model">конечной модели</a>
-проверено 412 достижимых состояний и 490 переходов. Поиск в ширину
+проверено 1140 достижимых состояний и 1346 переходов. Поиск в ширину
 проверяет все достижимые чередования в заданных границах. Достижимы
 обе очередности штатной поставки, продолжение B после отмены резерва A
 и обратный случай. При отказе итогового CI и при сбое проверки CD
 обе задачи могут принять место ремонта и завершить поставку, в том числе
 после доказанного отказа и смены ключа по новому решению владельца.
-Одиннадцать отдельных ослаблений условий дали контрпримеры:
+Для обычной выдачи после первого доказанного отказа достижима цепочка
+<code>correct → renew → post</code> в том же резерве. При втором отказе
+<code>escalate</code> передаёт разбор владельцу. Отзыв допуска для продолжения
+не требуется.</p>
+<p>Четырнадцать отдельных ослаблений условий дали контрпримеры:
 конкурирующий захват, раннее освобождение после merge, запись после
 отзыва, повтор запроса, активация без проверки, очистка до архива,
 пропуск проверки кандидата, передача без оценки, отмена при неизвестности,
-тупик после отказа в создании MR ремонта и смена ключа при неизвестности.
+тупик после отказа и смена ключа при неизвестности для каждого из двух
+видов резерва, а также разрешение третьей отправки обычного MR.
 Например, для отзыва кратчайшая трасса — <code>reserve → revoke → post</code>.
 Если разрешить отмену при недоказанном исходе создания MR, возникает
 <code>reserve → post → revoke → owner-cancel</code>. Освобождение места в такой
 трассе опасно даже при отсутствии видимого PR.</p>
 <p>Границы: две задачи, по одной попытке, один возможный отзыв на задачу,
 один запрос создания на ревизию с двумя исходами при потере ответа
-и отдельной веткой однозначного отказа. Для ремонта допускается одна
-смена ревизии. Отзыв проверяется до merge. Решения владельца
+и отдельной веткой однозначного отказа. Для каждого вида резерва модель
+рассматривает одну смену ревизии. Для обычного MR это предел Q24,
+для ремонта — граница опыта. Отзыв проверяется до merge. Решения владельца
 об отмене и ремонте представлены отдельными событиями. Проверены отмена
 до отправки и отмена после отказа. Резерв отозванного ремонта остаётся
 за инцидентом. Долговечность снимка и атомарность
@@ -6744,6 +6785,23 @@ MR не было и состояние всех прочих операций п
 <li><strong>THEN</strong> попытка отменена и место возвращено атомарно без удаления данных</li>
 <li><strong>AND</strong> одного кода ответа, пустого поиска или истечения срока недостаточно</li>
 </ul>
+<h4 id="cycle--scenario-устранена-причина-отказа-создать-обычный-mr">Сценарий · Устранена причина отказа создать обычный MR</h4>
+<ul>
+<li><strong>WHEN</strong> подтверждён первый отказ без эффекта, история сверена,
+прежний писатель остановлен, причина устранена и допуск действует</li>
+<li><strong>THEN</strong> система атомарно заменяет ключ и ревизию в том же обычном
+резерве, сохраняет отказ и после проверки базы, дерева и прав разрешает
+одну новую отправку без отзыва допуска и отдельного решения владельца</li>
+<li><strong>AND</strong> перезапуск не восстанавливает использованное разрешение</li>
+</ul>
+<h4 id="cycle--scenario-лимит-исчерпан-или-исход-неизвестен">Сценарий · Лимит исчерпан или исход неизвестен</h4>
+<ul>
+<li><strong>WHEN</strong> вторая отправка создания обычного MR однозначно отклонена</li>
+<li><strong>THEN</strong> система сохраняет резерв, останавливает отправки и передаёт
+разбор владельцу</li>
+<li><strong>AND</strong> при неизвестном исходе первой или второй отправки разрешена
+только сверка без смены ключа и повтора</li>
+</ul>
 <h4 id="cycle--scenario-необходим-ремонт-при-открытом-mr">Сценарий · Необходим ремонт при открытом MR</h4>
 <ul>
 <li><strong>WHEN</strong> подтверждена остановка контроллера и для исправления нужен
@@ -7418,7 +7476,7 @@ PR, обеим вершинам, закрытию задачи, <code>mergeCommi
 — связь каждого примера с решением, требованием OpenSpec и испытанием.</li>
 </ol>
 <p>Это проект изменения. Для разбора текущей аварии используйте
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/recovery.md" target="_blank" rel="noopener noreferrer">действующую инструкцию</a>.</p>
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/recovery.md" target="_blank" rel="noopener noreferrer">действующую инструкцию</a>.</p>
 <h2 id="sources--методика">Методика</h2>
 <p>Сначала зафиксировать наблюдаемый отказ и существующие гарантии. Найти
 в источнике аналогичный переход и контрпример. Сопоставить предусловия,
@@ -7554,17 +7612,17 @@ I1–I7 связывают наблюдения с <a href="#tests">испыта
 <tbody>
 <tr>
 <td>I1</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/recovery.md#пример-остановка-перед-одобрением-pr-31" target="_blank" rel="noopener noreferrer">PR №31</a>: после правок видна метка ревьюера. Позже подтверждены три исправления.</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/recovery.md#пример-остановка-перед-одобрением-pr-31" target="_blank" rel="noopener noreferrer">PR №31</a>: после правок видна метка ревьюера. Позже подтверждены три исправления.</td>
 <td>Метка не доказывает доставку и одобрение. Где оборвалась сессия, из истории PR неизвестно.</td>
 </tr>
 <tr>
 <td>I2</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/recover-failed-review/proposal.md" target="_blank" rel="noopener noreferrer">Случай №42</a>: после <code>REQUEST_CHANGES</code> у проверки возможен <code>in_progress</code>, а в журнале уже ожидается <code>failure</code>.</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/recover-failed-review/proposal.md" target="_blank" rel="noopener noreferrer">Случай №42</a>: после <code>REQUEST_CHANGES</code> у проверки возможен <code>in_progress</code>, а в журнале уже ожидается <code>failure</code>.</td>
 <td>Разделить решение, отправку и подтверждение. <code>dad59e4</code> добавил особый путь отказа, <code>b3a7964</code> различил базы.</td>
 </tr>
 <tr>
 <td>I3</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/retire-stalled-approval/proposal.md" target="_blank" rel="noopener noreferrer">Случай №51</a>: ожидание <code>success</code> сохранено раньше ответа на PATCH. Затронута поставка №40.</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/retire-stalled-approval/proposal.md" target="_blank" rel="noopener noreferrer">Случай №51</a>: ожидание <code>success</code> сохранено раньше ответа на PATCH. Затронута поставка №40.</td>
 <td><code>540da9d</code> допускает специальное завершение с <code>failure</code>. Сам факт появления кода не доказывает ремонт выдачи.</td>
 </tr>
 <tr>
@@ -7574,7 +7632,7 @@ I1–I7 связывают наблюдения с <a href="#tests">испыта
 </tr>
 <tr>
 <td>I5</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/fix-development-workspace-status/proposal.md" target="_blank" rel="noopener noreferrer">Чтение статуса</a> могло занять блокировку такта. В <code>e4ffea5</code> и <code>c401ecc</code> добавлена проверка снимка без блокировки записи.</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/fix-development-workspace-status/proposal.md" target="_blank" rel="noopener noreferrer">Чтение статуса</a> могло занять блокировку такта. В <code>e4ffea5</code> и <code>c401ecc</code> добавлена проверка снимка без блокировки записи.</td>
 <td>Применить этот подход к диагностике прогресса. Отдельно проверить занятый диспетчер.</td>
 </tr>
 <tr>
@@ -7584,21 +7642,21 @@ I1–I7 связывают наблюдения с <a href="#tests">испыта
 </tr>
 <tr>
 <td>I7</td>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">Сверка</a> различает подготовку отзыва и отправку (<code>0ce56de</code>), а также <code>lint</code> для двух событий одного SHA (<code>df13ade</code>).</td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">Сверка</a> различает подготовку отзыва и отправку (<code>0ce56de</code>), а также <code>lint</code> для двух событий одного SHA (<code>df13ade</code>).</td>
 <td>Одного снимка issue или имени проверки недостаточно для ключа продолжения.</td>
 </tr>
 </tbody>
 </table></div>
 <h2 id="audit--где-останавливается-цикл">Где останавливается цикл</h2>
 <h3 id="audit--до-входа-в-процесс">До входа в процесс</h3>
-<p>Таймер хранит <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer">собственную проверку</a>
+<p>Таймер хранит <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer">собственную проверку</a>
 защиты и SHA вне запускаемого кода. Затем <code>action</code> проверяет ветку,
 чистоту и повторно SHA. При недоступности публичного API такт не входит
 в CLI. Статус планировщика изнутри процесса не видит такой пропуск.
-Для старого действия действует <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">отдельный порядок перехода</a>.
+Для старого действия действует <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md#восстановление-scheduler" target="_blank" rel="noopener noreferrer">отдельный порядок перехода</a>.
 Отсутствие свежего такта требует внешнего наблюдения.</p>
 <h3 id="audit--между-выбором-и-запуском">Между выбором и запуском</h3>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">Диспетчер</a>, <code>read_state</code>,
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/agent_workflows.py" target="_blank" rel="noopener noreferrer">Диспетчер</a>, <code>read_state</code>,
 <code>select</code> и <code>handle</code>:</p>
 <ol>
 <li>Хранит <code>idle</code> либо единственную попытку. Держит блокировку
@@ -7614,32 +7672,32 @@ I1–I7 связывают наблюдения с <a href="#tests">испыта
 Проверку кандидата A нельзя использовать для B, появившегося между
 просмотром и запуском.</p>
 <h3 id="audit--внутри-такта">Внутри такта</h3>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">В <code>workspace.py</code></a> активная выдача
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">В <code>workspace.py</code></a> активная выдача
 с <code>issue_id</code> при включённой разработке без <code>retry</code> ведёт к немедленному
 возврату из <code>tick</code> через <code>reconcile</code>. В этой ветке нет обычных уведомлений
 PlanAgent и ReleaseAgent при смене <code>last_main</code>. Поля <code>sending</code>, <code>retry_sent</code>
 и <code>last_main</code> общие для рабочего места. Подтверждение доставки одной роли
 не равно завершению её работы.</p>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">В <code>reconciliation.py</code></a> <code>resume</code>
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">В <code>reconciliation.py</code></a> <code>resume</code>
 возвращает <code>waiting-worker</code> в двух случаях: сессия активна либо ключ
 продолжения уже отправлен. Первое может означать долгую работу, второе —
 доставленное сообщение без результата. Ни в одной ветке возраст последнего
 результата не определяет дальнейшее действие. <code>waiting-ci</code> также не
 назначает предела ожидания конкретного запуска.</p>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/tests/test_reconciliation.py" target="_blank" rel="noopener noreferrer">Тест <code>test_resume_only_once_in_same_session</code></a>
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/tests/test_reconciliation.py" target="_blank" rel="noopener noreferrer">Тест <code>test_resume_only_once_in_same_session</code></a>
 доказывает подавление повтора. Для проверки выхода из ожидания нужен
 отдельный тест с управляемыми часами и неизменным ключом.</p>
 <h3 id="audit--в-точке-записи">В точке записи</h3>
 <p>Сохранить <code>intent</code>, <code>done</code>, ожидаемый эффект, журнал публикаций,
-<code>generation</code> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_review.py" target="_blank" rel="noopener noreferrer">сверку ревью</a>.
+<code>generation</code> и <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_review.py" target="_blank" rel="noopener noreferrer">сверку ревью</a>.
 Поколение определяет право исполнителя. Оно не меняет тождество
 операции. Уже отправленный запрос может завершиться после смены поколения.</p>
 <ul>
-<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">Маршрутизация CLI</a> направляет
+<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">Маршрутизация CLI</a> направляет
 через <code>guarded_write</code> восемь команд. Создание issue, пауза, возобновление,
 настройка участников и выпуск имеют свои правила. Одного нового поля
 в поручении агенту недостаточно, чтобы ограничить эти пути.</li>
-<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_issues.py" target="_blank" rel="noopener noreferrer">Допуск</a> проверяет авторов и порядок
+<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_issues.py" target="_blank" rel="noopener noreferrer">Допуск</a> проверяет авторов и порядок
 событий. <code>goal(issue)</code> при выдаче связывает ID, номер, заголовок и тело.
 Старая реакция до выдачи не удостоверяет редакцию текста. После выдачи
 даже опечатка меняет отпечаток. <code>cleared</code> предполагает отдельное чтение
@@ -7651,7 +7709,7 @@ PlanAgent и ReleaseAgent при смене <code>last_main</code>. Поля <co
 <h3 id="audit--при-совместной-работе">При совместной работе</h3>
 <p><code>retry_issue</code> и включение разработки проверяют отсутствие открытых PR
 во всём репозитории. Журналы ревью из разных деревьев имеют разные
-физические блокировки. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_pr.py" target="_blank" rel="noopener noreferrer">Слияние</a>
+физические блокировки. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_pr.py" target="_blank" rel="noopener noreferrer">Слияние</a>
 дважды проверяет условия, но в <code>PUT</code> передаёт <code>head</code>, без сравнения
 <code>base</code> на стороне клиента в момент исполнения. <code>completed</code> ищет PR
 текущей вершины <code>main</code>. Если B продвинет её раньше подтверждения A,
@@ -7662,21 +7720,21 @@ PlanAgent и ReleaseAgent при смене <code>last_main</code>. Поля <co
 свои CI и оценки выпуска. Сверка только текущей вершины теряет A.
 См. <a href="#design--d0a-внешняя-работа">оба порядка слияния</a>
 и <a href="#tests">испытание R4</a>.</p>
-<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.ci</a> ожидаются
+<p>В <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">release.ci</a> ожидаются
 именно <code>lint</code> и <code>code-review</code>. Новый обязательный контекст нельзя добавить
 без отдельной проверки этого контракта.</p>
 <h2 id="audit--что-ещё-нужно-для-обязательного-цикла">Что ещё нужно для обязательного цикла</h2>
 <p>Сверка с <a href="#iteration">правилами итерации</a>
 от 27 декабря 2026 года:</p>
 <ul>
-<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">Действующий CI</a> проверяет Markdown
+<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.github/workflows/ci.yml" target="_blank" rel="noopener noreferrer">Действующий CI</a> проверяет Markdown
 и корневой README. Локально пройденные тесты Python не доказывают
 автоматическую проверку компонента в CI.</li>
 <li><code>gh_pr.gates</code> сверяет тестовый коммит и его родителей. Для гарантии
 точного содержимого нужна явная привязка всех доказательств к дереву
 кандидата. Уникальность ветки и задачи не исключает второй MR
 autodev. Резерв нужен до отправки и после merge.</li>
-<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/docker.yml" target="_blank" rel="noopener noreferrer">Сборка сайта</a> создаёт локальный образ
+<li><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/docker.yml" target="_blank" rel="noopener noreferrer">Сборка сайта</a> создаёт локальный образ
 с общей меткой. Это ещё не доставка проверенного комплекта сайта
 и инструментов по версии. В действующей конфигурации нет отдельного CD.</li>
 <li>До <code>confirm_merge</code> необходимы дерево задачи и журналы. Текущий
@@ -8018,7 +8076,7 @@ autodev. Резерв нужен до отправки и после merge.</li>
 на прежний коммит. С правильными материалами <code>tracking=False</code>, такт
 завершает наблюдение. Меняем только текст выпуска: <code>tracking=True</code>,
 но <code>workspace.tick</code> всё равно возвращает <code>finished</code> и вызывает паузу
-один раз. Вопреки <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/openspec/changes/add-release-automation/specs/handbook-release/spec.md#scenario-завершение-наблюдения" target="_blank" rel="noopener noreferrer">условию выпуска</a>
+один раз. Вопреки <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/openspec/changes/add-release-automation/specs/handbook-release/spec.md#scenario-завершение-наблюдения" target="_blank" rel="noopener noreferrer">условию выпуска</a>
 таймер проверяет наличие, а не соответствие материалов. Нужен общий
 критерий на SHA тега (S8).</li>
 <li><strong>Ответ одной роли.</strong> Первый вызов уведомления PlanAgent вернулся,
@@ -8130,27 +8188,27 @@ python3 -I -B docs/agents/research/replay-history.py &quot;$repo&quot; --pr51
 </thead>
 <tbody>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer">Проверка таймера</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/branch-check.py" target="_blank" rel="noopener noreferrer">Проверка таймера</a></td>
 <td style="text-align:right">1 на допущенную пробу</td>
 <td><code>branches/main</code> до кода из клона и Keychain</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">Полная проверка обеих Apps</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_runtime.py" target="_blank" rel="noopener noreferrer">Полная проверка обеих Apps</a></td>
 <td style="text-align:right">2 при успехе</td>
 <td><code>GET /apps/{slug}</code> должен дать 404 без токена и ожидаемый ID с токеном</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">Проверка роли в workspace</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/workspace.py" target="_blank" rel="noopener noreferrer">Проверка роли в workspace</a></td>
 <td style="text-align:right">0</td>
 <td><code>check_public_access=False</code>, привязка роли проверяется с авторизацией</td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">Сверка PR</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/reconciliation.py" target="_blank" rel="noopener noreferrer">Сверка PR</a></td>
 <td style="text-align:right">1 за <code>runs</code>, ещё 1 при проходе <code>ci_step</code> к Actions</td>
 <td>Проверки SHA и различение <code>push</code> и <code>pull_request</code></td>
 </tr>
 <tr>
-<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">CI результата</a></td>
+<td><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/release.py" target="_blank" rel="noopener noreferrer">CI результата</a></td>
 <td style="text-align:right">1 за <code>ci</code> после проверки защиты</td>
 <td>Чтение проверок <code>main</code> при подтверждении или оценке</td>
 </tr>
@@ -8158,7 +8216,7 @@ python3 -I -B docs/agents/research/replay-history.py &quot;$repo&quot; --pr51
 </table></div>
 <p><code>connect</code>, <code>status</code> и замена участников могут вызвать полную проверку.
 Обычная команда проверяет только нужную роль. В <code>api.send(&quot;GET&quot;, path, None)</code> третий аргумент — тело, авторизацию добавляет
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/hack/scripts/gh_api.py" target="_blank" rel="noopener noreferrer">клиент роли</a>. В <code>GitHub.call</code> четвёртый
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/hack/scripts/gh_api.py" target="_blank" rel="noopener noreferrer">клиент роли</a>. В <code>GitHub.call</code> четвёртый
 аргумент — учётные данные. Смешение этих двух интерфейсов завышает оценку.</p>
 <p>Пример нагрузки за час: четыре внешних пробы и четыре полные сверки CI
 PR с событиями дают <code>4 + 4 × 2 = 12</code> публичных запросов. Ещё 24 успешных
@@ -9533,7 +9591,7 @@ def transitions(s, fault):
             return s._replace(jobs=tuple(jobs))
 
         phase = job.phase
-        if phase in (&quot;ready&quot;, &quot;reserved&quot;, &quot;rejected&quot;, &quot;sent&quot;, &quot;open&quot;, &quot;tested&quot;) and job.allowed:
+        if phase in (&quot;ready&quot;, &quot;reserved&quot;, &quot;rejected&quot;, &quot;corrected&quot;, &quot;sent&quot;, &quot;open&quot;, &quot;tested&quot;) and job.allowed:
             yield i, &quot;revoke&quot;, step(phase, allowed=False)
         if phase == &quot;ready&quot; and job.allowed and (s.owner == -1 or fault == &quot;race&quot;):
             yield i, &quot;reserve&quot;, step(&quot;reserved&quot;)._replace(owner=i)
@@ -9541,8 +9599,18 @@ def transitions(s, fault):
             continue
         # Отдельное решение владельца при доказанном отсутствии эффекта.
         if not job.allowed and not job.repair and (
-                phase in (&quot;reserved&quot;, &quot;rejected&quot;) or (phase == &quot;sent&quot; and fault == &quot;forget&quot;)):
+                phase in (&quot;reserved&quot;, &quot;rejected&quot;, &quot;corrected&quot;) or (phase == &quot;sent&quot; and fault == &quot;forget&quot;)):
             yield i, &quot;owner-cancel&quot;, step(&quot;cancelled&quot;)._replace(owner=-1)
+        # У обычной выдачи один новый ключ после устранения причины отказа.
+        if not job.repair and job.allowed:
+            if phase == &quot;rejected&quot; and not job.revision:
+                yield i, &quot;correct&quot;, step(&quot;corrected&quot;)
+            if phase == &quot;rejected&quot; and job.revision:
+                yield i, &quot;escalate&quot;, step(&quot;needs-review&quot;)
+            if ((phase == &quot;corrected&quot; and fault != &quot;stuck-ordinary&quot;)
+                    or (phase == &quot;sent&quot; and fault == &quot;ordinary-unknown&quot;)
+                    or (phase == &quot;rejected&quot; and job.revision and fault == &quot;third-post&quot;)):
+                yield i, &quot;renew&quot;, step(&quot;reserved&quot;, revision=job.revision + 1)
         # Один новый запрос по новому решению, только после доказанного отказа
         # без эффекта, устранения причины и всех проверок допуска и возобновления.
         if job.repair and job.revision == 0 and fault != &quot;stuck-repair&quot; and (
@@ -9605,8 +9673,16 @@ def violation(before, i, event, after):
     if event in (&quot;post&quot;, &quot;merge&quot;) and not job.allowed:
         return &quot;revoked&quot;
     if event == &quot;owner-cancel&quot;:
-        if job.allowed or job.repair or job.accepted or (job.posts and job.phase != &quot;rejected&quot;):
+        if (job.allowed or job.repair or job.accepted
+                or job.phase not in (&quot;reserved&quot;, &quot;rejected&quot;, &quot;corrected&quot;)
+                or (job.phase == &quot;reserved&quot; and job.posts != job.revision)):
             return &quot;cancellation&quot;
+    if event == &quot;renew&quot;:
+        if job.revision:
+            return &quot;limit&quot;
+        if (job.repair or not job.allowed or job.phase != &quot;corrected&quot; or job.accepted
+                or job.posts != 1 or after.jobs[i].revision != 1 or after.owner != i or before.owner != i):
+            return &quot;unproven-rejection&quot;
     if event == &quot;owner-repair&quot;:
         if not job.assessment or before.main != i:
             return &quot;assessment&quot;
@@ -9640,6 +9716,10 @@ def explore(fault=None):
         options = list(transitions(state, fault))
         if state.owner != -1:
             job = state.jobs[state.owner]
+            if not job.repair and job.allowed and job.phase in (&quot;rejected&quot;, &quot;corrected&quot;):
+                expected = &quot;escalate&quot; if job.revision else &quot;correct&quot; if job.phase == &quot;rejected&quot; else &quot;renew&quot;
+                if not any(i == state.owner and e == expected for i, e, _ in options):
+                    return &quot;no-ordinary-exit&quot;, paths[state]
             if job.repair and job.phase == &quot;rejected&quot; and not job.revision and not any(
                     i == state.owner and e == &quot;owner-renew&quot; for i, e, _ in options):
                 return &quot;no-repair-exit&quot;, paths[state]
@@ -9657,7 +9737,11 @@ def explore(fault=None):
                  if {j.phase for j in s.jobs} == {&quot;cancelled&quot;, &quot;done&quot;}}
     repaired = {(s.active, s.jobs[1 - s.active].assessment, s.jobs[s.active].revision) for s in paths
                 if {j.phase for j in s.jobs} == {&quot;failed&quot;, &quot;done&quot;}}
-    if successful != {0, 1} or cancelled != {(i, posts) for i in (0, 1) for posts in (0, 1)}:
+    renewed = {i for s in paths for i, j in enumerate(s.jobs)
+               if j.phase == &quot;done&quot; and not j.repair and j.posts == 2 and s.jobs[1 - i].phase == &quot;done&quot;}
+    if renewed != {0, 1}:
+        raise RuntimeError(&quot;После исправления запроса не завершились обе обычные задачи&quot;)
+    if successful != {0, 1} or cancelled != {(i, posts) for i in (0, 1) for posts in (0, 1, 2)}:
         raise RuntimeError(&quot;Не достигнуты обе очередности поставки и отмены&quot;)
     if repaired != {(i, report, rev) for i in (0, 1) for report in (&quot;ci-pass&quot;, &quot;ci-fail&quot;) for rev in (0, 1)}:
         raise RuntimeError(&quot;Не достигнуты оба направления ремонта после отказа CI и CD&quot;)
@@ -9672,7 +9756,9 @@ def main():
     faults = {&quot;race&quot;: &quot;ownership&quot;, &quot;early&quot;: &quot;ownership&quot;, &quot;stale&quot;: &quot;revoked&quot;,
               &quot;repeat&quot;: &quot;duplicate&quot;, &quot;unverified&quot;: &quot;delivery&quot;, &quot;discard&quot;: &quot;archive&quot;,
               &quot;untested&quot;: &quot;candidate&quot;, &quot;skip-report&quot;: &quot;assessment&quot;, &quot;forget&quot;: &quot;cancellation&quot;,
-              &quot;stuck-repair&quot;: &quot;no-repair-exit&quot;, &quot;renew-unknown&quot;: &quot;unproven-rejection&quot;}
+              &quot;stuck-repair&quot;: &quot;no-repair-exit&quot;, &quot;renew-unknown&quot;: &quot;unproven-rejection&quot;,
+              &quot;stuck-ordinary&quot;: &quot;no-ordinary-exit&quot;, &quot;ordinary-unknown&quot;: &quot;unproven-rejection&quot;,
+              &quot;third-post&quot;: &quot;limit&quot;}
     for fault, expected in faults.items():
         error, path = explore(fault)
         if error != expected:
@@ -9884,10 +9970,10 @@ def main():
 
 if __name__ == &quot;__main__&quot;:
     main()
-</code></pre><div class="article-end"><a class="" href="#recovery">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="current" id="current" hidden><h1>Автономная агентская разработка</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#current--кто-управляет-очередью">Кто управляет очередью</a><a class="level2" href="#current--как-проходит-одна-задача">Как проходит одна задача</a><a class="level2" href="#current--как-предлагается-развивать-процесс">Как предлагается развивать процесс</a></details>
-<p>Для первого запуска пройдите <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">настройку рабочего места</a>.
+</code></pre><div class="article-end"><a class="" href="#recovery">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="current" id="current" hidden><h1>Автономная агентская разработка</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#current--кто-управляет-очередью">Кто управляет очередью</a><a class="level2" href="#current--как-проходит-одна-задача">Как проходит одна задача</a><a class="level2" href="#current--как-предлагается-развивать-процесс">Как предлагается развивать процесс</a><a class="level2" href="#current--разборы-инструментов">Разборы инструментов</a></details>
+<p>Для первого запуска пройдите <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md" target="_blank" rel="noopener noreferrer">настройку рабочего места</a>.
 Если задача уже выдавалась и связь с исполнителем пропала, начните
-со <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/recovery.md" target="_blank" rel="noopener noreferrer">сверки состояния</a>. Повторный запуск может создать вторую
+со <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/recovery.md" target="_blank" rel="noopener noreferrer">сверки состояния</a>. Повторный запуск может создать вторую
 запись в GitHub.</p>
 <h2 id="current--кто-управляет-очередью">Кто управляет очередью</h2>
 <pre><code class="language-mermaid">flowchart TD
@@ -9910,9 +9996,11 @@ if __name__ == &quot;__main__&quot;:
 <p>После <code>task workspace:environment:bootstrap</code> на новом Mac проверьте
 в основном клоне <code>task workspace:automation:status</code>. При <code>active</code>
 и <code>enabled: false</code> таймер наблюдает за проектом. PlanAgent сверяет
-требования с очередью, ReleaseAgent оценивает выпуск. Обе роли только
+требования с очередью и показывает предложения после
+<a href="#gh-guide--просмотр-предложения">проверки текста issue</a>.
+ReleaseAgent оценивает выпуск. Обе роли только
 читают данные. Перед включением разработки владелец
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/WORKSPACE.md#5-проверьте-и-передайте-очередь" target="_blank" rel="noopener noreferrer">передаёт очередь</a>:
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md#5-проверьте-и-передайте-очередь" target="_blank" rel="noopener noreferrer">передаёт очередь</a>:
 две машины могут независимо выбрать одну задачу.</p>
 <h2 id="current--как-проходит-одна-задача">Как проходит одна задача</h2>
 <ol>
@@ -9942,29 +10030,32 @@ if __name__ == &quot;__main__&quot;:
 и <a href="#gh-guide--что-проверить-перед-слиянием">условия слияния</a>.
 После слияния сверяет дерево результата с одобренным, обновляет чистую
 <code>main</code> только fast-forward до подтверждённого SHA, проверяет CI
-и выполняет <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/DEVELOPMENT.md#оценка-выпуска" target="_blank" rel="noopener noreferrer">оценку выпуска</a>.
+и выполняет <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/DEVELOPMENT.md#оценка-выпуска" target="_blank" rel="noopener noreferrer">оценку выпуска</a>.
 Для тега, выпуска и анонса нужны отдельные поручения.</li>
 </ol>
 <p>Названия <code>gh:*</code> обозначают операции из <a href="#gh-guide">справочника</a>.
-Полный <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md#цикл-разработки" target="_blank" rel="noopener noreferrer">цикл разработки</a> и
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/AUTOMATION.md" target="_blank" rel="noopener noreferrer">правила запуска</a> действуют и после перерыва.
-При прерывании проверьте <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">следующий шаг Scheduler</a>.</p>
+Полный <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md#цикл-разработки" target="_blank" rel="noopener noreferrer">цикл разработки</a> и
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/AUTOMATION.md" target="_blank" rel="noopener noreferrer">правила запуска</a> действуют и после перерыва.
+При прерывании проверьте <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">следующий шаг Scheduler</a>.</p>
 <h2 id="current--как-предлагается-развивать-процесс">Как предлагается развивать процесс</h2>
 <p><a href="#sources">Аудит и исследования</a> объясняют причины остановок
 и сравнивают подходы десяти проектов к восстановлению.
 <a href="#adr">Проект ADR-0004</a> описывает срезы <code>autodev</code>,
 границы инструментов и приёмку изменений. Действующий порядок приведён выше.</p>
-<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/README.md" target="_blank" rel="noopener noreferrer">Документация проекта</a></p>
+<h2 id="current--разборы-инструментов">Разборы инструментов</h2>
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/slim.md" target="_blank" rel="noopener noreferrer">Как oh-my-opencode-slim координирует работу</a> — выбор исполнителя,
+проверка результата и риск повторной записи после потери связи.</p>
+<p><a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/README.md" target="_blank" rel="noopener noreferrer">Документация проекта</a></p>
 <div class="article-end"><a class="" href="#current">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="gh-guide" id="gh-guide" hidden><h1>GitHub Apps: подключение и команды агентов</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#gh-guide--подключение">Подключение</a><a class="level2" href="#gh-guide--запуск-без-терминала">Запуск без терминала</a><a class="level2" href="#gh-guide--результат-и-проверка">Результат и проверка</a><a class="level2" href="#gh-guide--кто-может-разрешить-разработку">Кто может разрешить разработку</a><a class="level2" href="#gh-guide--подключение-второй-цели">Подключение второй цели</a><a class="level2" href="#gh-guide--переход-на-обязательную-проверку-ревью">Переход на обязательную проверку ревью</a><a class="level2" href="#gh-guide--команды-для-одной-задачи">Команды для одной задачи</a></details>
 <p>Команда <code>gh:apps:connect</code> привязывает две GitHub Apps к одной рабочей
 копии. Проверить существующую привязку можно командой <code>task gh:apps:status</code>.</p>
 <p>Для <code>saksonovdev/ai-toolchain</code> (ID <code>1483171763</code>) проверен цикл от поручения
 в чате до rebase merge. Владелец также разрешил
-<a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/AUTOMATION.md#запуск-по-расписанию" target="_blank" rel="noopener noreferrer">запуск из очереди</a> на проверенной
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/AUTOMATION.md#запуск-по-расписанию" target="_blank" rel="noopener noreferrer">запуск из очереди</a> на проверенной
 рабочей копии. Для каждого issue нужен <a href="#gh-guide--кто-может-разрешить-разработку">действующий допуск</a>.</p>
 <p>Для другой цели отдельно подтвердите подключение и защиту. До приёмки
 не коммитьте и не публикуйте без явного разрешения. PR сливает владелец.</p>
-<p>Команды используют <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/tools/integrations.md#запуск-и-прокси" target="_blank" rel="noopener noreferrer">общие настройки Python и прокси</a>.
+<p>Команды используют <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/tools/integrations.md#запуск-и-прокси" target="_blank" rel="noopener noreferrer">общие настройки Python и прокси</a>.
 Для прямого доступа к GitHub API добавьте <code>api.github.com</code> в <code>NO_PROXY</code>.</p>
 <h2 id="gh-guide--подключение">Подключение</h2>
 <p>Настройте раздельный доступ для разработки и ревью. В GitHub вручную
@@ -10298,6 +10389,36 @@ sh &quot;$cli&quot; status
 Пример чтения очереди после подключения и допуска:</p>
 <pre><code class="language-shell">printf '%s\n' '{}' | task gh:issue:list
 </code></pre>
+<h3 id="gh-guide--просмотр-предложения">Просмотр предложения</h3>
+<p>Для ручного поручения и PlanAgent выделите самостоятельное изменение по
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md#отбор-предложений-для-github" target="_blank" rel="noopener noreferrer">правилам отбора</a>.
+Отбросьте локальные шаги до заполнения полей. Даже внутри описания
+дефекта исключите поручения вроде «перезапустите сервис». Опишите
+поведение в настоящем времени, без инфинитивов. Проверьте, что устранение
+проблемы можно подтвердить по PR. При сомнении отложите предложение.</p>
+<p>Передайте в <code>task gh:issue:preview</code> один объект JSON через stdin:</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;Добавить&quot;,
+  &quot;object&quot;: &quot;тест&quot;,
+  &quot;subject&quot;: &quot;отказа при повторе поля&quot;,
+  &quot;file&quot;: &quot;hack/tests/test_gh_issues.py&quot;,
+  &quot;problem&quot;: &quot;Парсер принимает повтор поля&quot;,
+  &quot;acceptance&quot;: &quot;Парсер отклоняет повтор поля&quot;
+}
+</code></pre>
+<p>Выберите действие <code>Исправить</code>, <code>Добавить</code>, <code>Обновить</code>, <code>Удалить</code> или
+<code>Уточнить</code> и объект <code>код</code>, <code>тест</code>, <code>пример</code>, <code>главу</code>, <code>требование</code>,
+<code>инструкцию</code> или <code>проверку</code>. Укажите связанный файл из <code>HEAD</code> относительно
+корня проекта. Пишите короткими фразами без точек и разметки. Для каждой
+фразы допустимы 5–240 символов: русские и латинские буквы, цифры, пробел,
+запятая, «ёлочки», круглые скобки и дефис. Заголовок ограничен 150 символами.
+В <code>subject</code> нужно хотя бы одно русское слово от двух букв, в <code>problem</code>
+и <code>acceptance</code> — по три. В приёмке опишите наблюдаемый результат одним
+из глаголов: возвращает, отклоняет, принимает, показывает, содержит,
+сохраняет, проходит, завершается, выводит, описывает, объясняет.
+Просмотр собирает заголовок и описание без доступа
+к GitHub. Проверьте обе строки: фильтр распознаёт лишь часть признаков
+локальных операций и частных данных.</p>
 <h3 id="gh-guide--выбор-задачи-и-пауза">Выбор задачи и пауза</h3>
 <ul>
 <li><code>gh:issue:list</code> — передайте <code>{}</code>, чтобы получить список открытых задач.
@@ -10305,8 +10426,10 @@ sh &quot;$cli&quot; status
 <li><code>gh:issue:show</code> — передайте номер задачи <code>issue</code> и при наличии номер
 связанного PR <code>pr</code>. Изучите <code>admission</code>, историю, обсуждения и права
 участников. Сохраните <code>snapshot</code>.</li>
-<li><code>gh:issue:create</code> — передайте <code>source</code> со значением <code>chat</code>, заголовок
-<code>title</code> и описание <code>body</code> по поручению владельца. Не создавайте дубликат.</li>
+<li><code>gh:issue:create</code> — только по поручению владельца в чате добавьте
+<code>&quot;source&quot;: &quot;chat&quot;</code> к исходным полям просмотра. CLI заново проверит
+предложение. Готовые <code>title</code> и <code>body</code> больше не принимаются.
+Перед записью исключите дубликаты.</li>
 <li><code>gh:issue:pause</code> — передайте <code>issue</code>, чтобы поставить метку <code>agent:paused</code>.</li>
 <li><code>gh:issue:resume</code> — передайте <code>issue</code>, <code>source</code>, свежий <code>snapshot</code>,
 <code>cleared: true</code> и при наличии <code>pr</code>. Снимайте паузу только после
@@ -10327,18 +10450,25 @@ sh &quot;$cli&quot; status
 Допустима только фиксация паузы. Старый сигнал не снимает паузу.</p>
 <h3 id="gh-guide--диспетчер-очереди">Диспетчер очереди</h3>
 <p><code>gh:issue:list</code> читает задачи GitHub. Выбор задачи и запуск исполнителя
-описаны в разделе <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/AUTOMATION.md#команды-агентов" target="_blank" rel="noopener noreferrer">Команды агентов</a>.</p>
+описаны в разделе <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/AUTOMATION.md#команды-агентов" target="_blank" rel="noopener noreferrer">Команды агентов</a>.</p>
 <p>Журнал <code>.local/config/github-dispatch/manifest.json</code> хранит <code>idle</code> или
 <code>pending</code>. Во время работы диспетчер удерживает блокировку.
 <code>agent:attempt:status</code> показывает номер issue и <code>attempt</code> даже во время запуска.
 Заголовок сессии — <code>queue #&lt;номер&gt; &lt;attempt&gt;</code>.</p>
+<p>В workspace после <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/WORKSPACE.md#очередь-обслуживания" target="_blank" rel="noopener noreferrer">приёмки обслуживания</a>
+каждая очередь удерживает собственную блокировку. CLI находит выдачу по
+номеру issue в двух журналах, сверяет маршрут и поколение. Указывать
+маршрут в JSON записи не требуется. После продвижения <code>main</code> проверьте
+новый diff, запросите независимое ревью и дождитесь CI для актуальных
+вершин. При неизвестном результате сохраните
+<a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/recovery.md#где-искать-подтверждение" target="_blank" rel="noopener noreferrer">оба журнала и запись слияния</a>.</p>
 <p>В дереве задачи workspace для <code>assign</code>, <code>commit</code>, <code>push</code>, <code>pr</code>, <code>request-review</code>,
 <code>review</code>, <code>issue-resolve-thread</code> и <code>merge</code> дополните JSON полями <code>issue</code>,
 <code>source: &quot;queue&quot;</code>, <code>cleared: true</code>, свежим <code>snapshot</code> и <code>generation</code> из
 последнего поручения. С открытым PR добавьте <code>pr</code> и <code>base_sha</code>. Для push
 <code>expected</code> указывает прежнюю вершину PR, <code>sha</code> — новую. Передайте поколение
 и независимому ревьюеру. Не копируйте его из журнала при отказе CLI.
-См. <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">порядок сверки</a>.</p>
+См. <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/docs/agents/reconciliation.md" target="_blank" rel="noopener noreferrer">порядок сверки</a>.</p>
 <p>Код выхода OpenCode не подтверждает слияние. Для ответа <code>completed</code>
 диспетчер дополнительно проверяет закрытие issue, PR от <code>develop</code> из
 <code>ai/&lt;номер&gt;</code> и совпадение результата с чистой локальной и защищённой
@@ -10624,12 +10754,12 @@ SHA ветки PR. Через REST команда проверяет, что PR 
 <p>Только после сверки <code>gh:pr:merge</code> возвращает итоговый <code>merge_commit_sha</code>.
 При расхождении или сетевой ошибке проверьте результат вручную до повтора.
 Слияние не разрешает выпуск или анонс.</p>
-<p>Задачи описаны в <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/.tasks/github.yml" target="_blank" rel="noopener noreferrer"><code>.tasks/github.yml</code></a>.</p>
+<p>Задачи описаны в <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/.tasks/github.yml" target="_blank" rel="noopener noreferrer"><code>.tasks/github.yml</code></a>.</p>
 <div class="article-end"><a class="" href="#gh-guide">К началу документа ↑</a><button class="back">Вернуться к слайдам</button></div></article><article data-key="package" id="package" hidden><h1>Autodev: материалы предложения</h1><details class="onpage"><summary>В этом документе</summary><a class="level2" href="#package--что-проверить-на-ревью">Что проверить на ревью</a><a class="level2" href="#package--откуда-продолжить">Откуда продолжить</a><a class="level2" href="#package--как-проверить-материалы">Как проверить материалы</a><a class="level2" href="#package--как-обновить-презентацию">Как обновить презентацию</a></details>
 <p>Здесь собраны решения и проверки, чтобы продолжить работу без истории
 чата. <strong>Статус — предложение.</strong> Публикация RFC не запускает разработку,
 не меняет права участников и не означает приёмку будущих сценариев.
-Действующие правила — в <a href="https://github.com/saksonovdev/ai-toolchain/blob/540da9db80c7bae8d969f26681dd70b36327dd26/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.
+Действующие правила — в <a href="https://github.com/saksonovdev/ai-toolchain/blob/e372868e845005f2b00c06d9fb96890761038de4/AGENTS.md" target="_blank" rel="noopener noreferrer">AGENTS.md</a>.
 Границы публикации — в <a href="https://github.com/saksonovdev/ai-toolchain/issues/62" target="_blank" rel="noopener noreferrer">№62</a>.</p>
 <p><a href="#proposal">Предложение</a> · <a href="#design">RFC</a> ·
 <a href="#adr">Проект ADR</a> ·
@@ -10660,8 +10790,10 @@ autodev. Люди и обычные агенты ведут свои MR пара
 <p>В <a href="#queue">срезе очереди</a> сопоставлены 38 issues, 18 PR
 и 17 изменений OpenSpec на <code>540da9d</code>. Это исторические данные.
 После среза <a href="https://github.com/saksonovdev/ai-toolchain/pull/51" target="_blank" rel="noopener noreferrer">PR №51</a>
-вошёл в <code>main</code> на <code>11cfc02</code>. На этой базе собрана презентация. В ней
-справочник GitHub уже описывает <code>finishing</code>. Опыты на <code>61b411c</code> относятся
+вошёл в <code>main</code> на <code>11cfc02</code>. Презентация собрана на базе <code>e372868</code>.
+К этому моменту в проекте появились фильтр предложений, тесты Python
+в CI и механизм очереди обслуживания. Перед этапом A сверить их с планом
+и проверить статус приёмки. Опыты на <code>61b411c</code> относятся
 к промежуточной версии PR. Перед реализацией сверить текущую <code>main</code>,
 связанные задачи, дубли и допуск по действующим правилам.</p>
 <p>После среза появилась <a href="https://github.com/saksonovdev/ai-toolchain/issues/57" target="_blank" rel="noopener noreferrer">задача №57</a>
@@ -10686,8 +10818,8 @@ python3 -IB docs/agents/research/iteration-model.py
 python3 -IB docs/agents/research/recovery-model.py
 python3 -IB docs/agents/research/probe-boundaries.py
 </code></pre>
-<p>На исследованной базе модели перебрали 412 и 912 состояний и нашли
-11 и 16 контрпримеров при ослаблении условий. Для повторения 19 парных
+<p>С учётом Q24 модели перебрали 1140 и 912 состояний и нашли
+14 и 16 контрпримеров при ослаблении условий. Для повторения 19 парных
 опытов нужна полная история, для десяти трасс ревью — также объект
 <code>61b411c</code>. См. <a href="#history--как-повторить">порядок запуска</a>.
 Сохраняйте в отчёте версии, расхождения и причины пропусков.</p>
@@ -10731,7 +10863,7 @@ for(const t of all('article table')){
  const names=[...t.querySelectorAll('th')].map(th=>th.textContent)
  for(const cell of t.querySelectorAll('td'))cell.dataset.label=names[cell.cellIndex]||''
 }
-let number=1, docId='design', reading=false, start, previous='', priorScroll=0, seek=false
+let number=1, docId='design', reading=false, start, previous='', priorScroll=0, seek=false, resume=false
 const updateNav=()=>{
  const terms=fold(query.value).split(' ').filter(Boolean)
  for(const a of all('.doclink')){
@@ -10753,16 +10885,20 @@ function clearMarks(){
 function highlight(article){
  const term=fold(query.value).trim()
  if(!term)return
+ // Ищем в исходной строке: один пробел в запросе может занять несколько
+ // символов, а splitText ожидает смещения до свёртки пробелов.
+ const pattern=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replaceAll('е','[её]').replaceAll(' ','\\s+')
+ const phrase=new RegExp(pattern,'iu')
  const text=document.createTreeWalker(article,NodeFilter.SHOW_TEXT)
  const matches=[]
  for(let node=text.nextNode();node;node=text.nextNode()){
   if(node.parentElement.closest('details,.article-end,thead'))continue
-  const pos=node.data.toLowerCase().replaceAll('ё','е').indexOf(term)
-  if(pos!==-1)matches.push([node,pos])
+  const found=phrase.exec(node.data)
+  if(found)matches.push([node,found.index,found[0].length])
  }
- for(const [node,pos] of matches){
+ for(const [node,pos,length] of matches){
   const match=node.splitText(pos)
-  match.splitText(term.length)
+  match.splitText(length)
   const m=document.createElement('mark')
   match.replaceWith(m);m.append(match)
  }
@@ -10790,7 +10926,6 @@ function render(){
  try{id=decodeURIComponent(location.hash.slice(1))}catch{}
  const dest=$(id),article=dest?.closest('article')
  if(reading)priorScroll=window.scrollY
- const resume=previous===id&&!reading
  reading=!!article
  if(reading){
   docId=article.id
@@ -10828,7 +10963,7 @@ function render(){
   else if(dest!==article)dest.scrollIntoView({block:'start',inline:'nearest'})
   else if(seek)article.querySelector('mark')?.scrollIntoView({block:'center',inline:'nearest'})
  }else deck.scrollTop=0
- seek=false
+ seek=resume=false
 }
 history.scrollRestoration='manual'
 window.onhashchange=render
@@ -10840,7 +10975,11 @@ document.addEventListener('click',e=>{
  }
 })
 $('present').onclick=()=>{if(reading)change(number)}
-$('read').onclick=()=>{if(!reading)navigate(previous||'design')}
+$('read').onclick=()=>{
+ if(reading)return
+ resume=!!previous
+ navigate(previous||'design')
+}
 for(const b of all('.back'))b.onclick=()=>change(number)
 $('prev').onclick=()=>change(number-1);$('next').onclick=()=>change(number+1)
 $('print').onclick=()=>window.print()

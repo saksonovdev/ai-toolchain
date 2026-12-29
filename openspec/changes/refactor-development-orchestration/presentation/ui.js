@@ -10,7 +10,7 @@ for(const t of all('article table')){
  const names=[...t.querySelectorAll('th')].map(th=>th.textContent)
  for(const cell of t.querySelectorAll('td'))cell.dataset.label=names[cell.cellIndex]||''
 }
-let number=1, docId='design', reading=false, start, previous='', priorScroll=0, seek=false
+let number=1, docId='design', reading=false, start, previous='', priorScroll=0, seek=false, resume=false
 const updateNav=()=>{
  const terms=fold(query.value).split(' ').filter(Boolean)
  for(const a of all('.doclink')){
@@ -32,16 +32,20 @@ function clearMarks(){
 function highlight(article){
  const term=fold(query.value).trim()
  if(!term)return
+ // Ищем в исходной строке: один пробел в запросе может занять несколько
+ // символов, а splitText ожидает смещения до свёртки пробелов.
+ const pattern=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replaceAll('е','[её]').replaceAll(' ','\\s+')
+ const phrase=new RegExp(pattern,'iu')
  const text=document.createTreeWalker(article,NodeFilter.SHOW_TEXT)
  const matches=[]
  for(let node=text.nextNode();node;node=text.nextNode()){
   if(node.parentElement.closest('details,.article-end,thead'))continue
-  const pos=node.data.toLowerCase().replaceAll('ё','е').indexOf(term)
-  if(pos!==-1)matches.push([node,pos])
+  const found=phrase.exec(node.data)
+  if(found)matches.push([node,found.index,found[0].length])
  }
- for(const [node,pos] of matches){
+ for(const [node,pos,length] of matches){
   const match=node.splitText(pos)
-  match.splitText(term.length)
+  match.splitText(length)
   const m=document.createElement('mark')
   match.replaceWith(m);m.append(match)
  }
@@ -69,7 +73,6 @@ function render(){
  try{id=decodeURIComponent(location.hash.slice(1))}catch{}
  const dest=$(id),article=dest?.closest('article')
  if(reading)priorScroll=window.scrollY
- const resume=previous===id&&!reading
  reading=!!article
  if(reading){
   docId=article.id
@@ -107,7 +110,7 @@ function render(){
   else if(dest!==article)dest.scrollIntoView({block:'start',inline:'nearest'})
   else if(seek)article.querySelector('mark')?.scrollIntoView({block:'center',inline:'nearest'})
  }else deck.scrollTop=0
- seek=false
+ seek=resume=false
 }
 history.scrollRestoration='manual'
 window.onhashchange=render
@@ -119,7 +122,11 @@ document.addEventListener('click',e=>{
  }
 })
 $('present').onclick=()=>{if(reading)change(number)}
-$('read').onclick=()=>{if(!reading)navigate(previous||'design')}
+$('read').onclick=()=>{
+ if(reading)return
+ resume=!!previous
+ navigate(previous||'design')
+}
 for(const b of all('.back'))b.onclick=()=>change(number)
 $('prev').onclick=()=>change(number-1);$('next').onclick=()=>change(number+1)
 $('print').onclick=()=>window.print()
