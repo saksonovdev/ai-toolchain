@@ -100,6 +100,46 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(call.args, ("GET", path))
             self.assertEqual(call.kwargs["headers"]["Authorization"], "Bearer " + TOKEN)
 
+    def test_issue_cursors(self):
+        for count, size in ((31, 30), (101, 30), (101, 100)):
+            path = PATH if size == 30 else PATH + "&per_page=100"
+            rows = [{"id": i + 1} for i in range(count)]
+            replies, paths = [], [path]
+            for page, start in enumerate(range(0, count, size), 1):
+                links = []
+                if page > 1:
+                    links.append(link(page - 1, "prev").replace(
+                        "state=open", f"state=open&before=B{page}%3D&per_page={size}"))
+                if start + size < count:
+                    cursor = f"A{page}%2B%2F%3D"
+                    links.append(link(page + 1).replace(
+                        "state=open", f"state=open&after={cursor}&per_page={size}"))
+                    paths.append(f"{path}&page={page + 1}&after={cursor}")
+                replies.append(response(rows[start:start + size], ", ".join(links)))
+            self.http.request.reset_mock()
+            self.http.getresponse.side_effect = replies
+            self.assertEqual(self.api.pages(path), rows)
+            self.assertEqual([c.args[1] for c in self.http.request.call_args_list], paths)
+
+    def test_rejects_bad_issue_cursors(self):
+        first = link(2).replace("state=open", "state=open&after=A&per_page=30")
+        prev = link(1, "prev").replace("state=open", "state=open&before=B&per_page=30")
+        rows = [{"id": i + 1} for i in range(30)]
+        for bad in (first.replace("20/", "21/"), first.replace("open", "closed"),
+                    first.replace("30", "31"), first.replace("after", "before"),
+                    first.replace("after=A", "after=A&after=B"), first.replace("=A", "=%26"),
+                    first.replace("=A", "=")):
+            self.http.getresponse.side_effect = [response(rows, bad)]
+            with self.subTest(bad=bad), self.assertRaises(gh.Failure):
+                self.api.pages(PATH)
+        for final in (response([{"id": 31}]), response(rows[:1], prev),
+                      response([{"id": 31}], link(1, "prev")),
+                      response([{"id": i} for i in range(31, 61)],
+                               prev + ", " + first.replace("page=2", "page=3"))):
+            self.http.getresponse.side_effect = [response(rows, first), final]
+            with self.assertRaises(gh.Failure):
+                self.api.pages(PATH)
+
     def test_cannot_dispatch_to_unverified_endpoint_or_without_token(self):
         for path in ("https://api.github.com" + PATH, "/repos/example/work-2", PATH + TOKEN,
                      "/repos/example/work/%2e%2e/other", "/repos/example/work/issues\n", "//example.invalid"):
