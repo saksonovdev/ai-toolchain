@@ -55,6 +55,8 @@ def main(argv):
 
 PRIMARY = "primary"
 MAINTENANCE = "maintenance"
+# Включение требует отдельной приёмки владельцем в доверенной main.
+BACKLOG_ACCEPTED = False
 
 
 def dispatch(lane):
@@ -176,6 +178,11 @@ def select(api, lane=PRIMARY):
     numbers = sorted(number(row["number"]) for row in queue if route(row) == lane
                      and (not peer or row["number"] != peer["issue"]))
     require(len(numbers) == len(set(numbers)))
+    if BACKLOG_ACCEPTED:
+        # Восстановление pending работает и с минимальным комплектом доверенного CLI.
+        import backlog_selection
+
+        plan, cards, numbers = backlog_selection.candidates(api, numbers)
     for n in numbers:
         view = gh_issues.run(api, "issue", {"issue": n})
         admission = view["admission"]
@@ -184,7 +191,13 @@ def select(api, lane=PRIMARY):
             continue
         require(number(view["repo_id"]) == api.repo_id and number(view["issue"]["number"]) == n
                 and hex_id(view["snapshot"], 64))
-        return {"issue": n, "snapshot": view["snapshot"]}, number(view["issue"]["id"])
+        uid = number(view["issue"]["id"])
+        if BACKLOG_ACCEPTED:
+            require(cards[n][0] == uid, "Сверьте ID задачи с реестром доски.")
+            if not backlog_selection.ready(api, cards, n):
+                continue
+            require(backlog_selection.tip(api) == plan, "План изменился. Повторите выбор.")
+        return {"issue": n, "snapshot": view["snapshot"]}, uid
     return None, None
 
 
