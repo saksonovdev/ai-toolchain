@@ -68,6 +68,72 @@ urllib.request.urlopen = fake
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
                 self.assertEqual((root / "called").exists(), ok)
 
+    @patch.object(ws, "pending", return_value=None)
+    @patch.object(ws.flow, "read_state", return_value=(None, None))
+    def test_tick_without_candidates_fits_budget(self, read_state, pending):
+        issues = [dict(number=n, state="open", labels=[], reactions={"rocket": 0})
+                  for n in range(1, 54)]
+        for n in (28, 44):
+            issues[n - 1].update(labels=[{"name": "agent:paused"}], reactions={"rocket": 1})
+        api = Mock(repo=ws.REPO, repo_id=ws.REPO_ID)
+        api.pages.side_effect = lambda path: [] if path.endswith("/releases") else issues
+        self.state.update(enabled=True, last_main="abc")
+        elapsed_ms = 0
+
+        def inspect(client, data):
+            nonlocal elapsed_ms
+            elapsed_ms += 5 * 700
+            if elapsed_ms > 180_000:
+                raise TimeoutError
+            return dict(issue=issues[data["issue"] - 1], admission=dict(paused=False, fresh=[]))
+
+        with patch.object(ws.flow.gh_issues, "inspect_issue", side_effect=inspect) as detail:
+            self.assertEqual(ws.tick(api, self.state, "abc"), "empty")
+        detail.assert_not_called()
+        self.assertEqual([c.args[0] for c in api.pages.call_args_list if "/issues?" in c.args[0]],
+                         [f"/repos/{ws.REPO}/issues?state=open"])
+
+    @patch.object(ws, "pending", return_value=None)
+    @patch.object(ws.flow, "read_state", return_value=(None, None))
+    def test_selection_timeout_after_main_notifications(self, read_state, pending):
+        self.state.update(enabled=True, last_main="old")
+        saved = {}
+        api = Mock(repo=ws.REPO, repo_id=ws.REPO_ID)
+        issues = [dict(number=1, state="open", labels=[], reactions={"rocket": 1})]
+        api.pages.side_effect = lambda path: [] if path.endswith("/releases") else issues
+
+        def save():
+            saved.clear()
+            saved.update(self.state)
+
+        with patch.object(ws, "notify") as notify, \
+                patch.object(ws.flow.gh_issues, "inspect_issue", side_effect=TimeoutError) as inspect:
+            with self.assertRaises(TimeoutError):
+                ws.tick(api, self.state, "abc", save)
+            self.assertEqual(saved.get("last_main"), "abc")
+            self.assertNotIn("sending", saved)
+            self.state = saved.copy()
+            issues.append(dict(number=2, id=22, state="open", labels=[{"name": "agent:ready"}],
+                               reactions={"rocket": 0}))
+            inspect.side_effect = [
+                dict(issue=issues[0], admission=dict(paused=False, fresh=[])),
+                dict(issue=issues[1], admission=dict(paused=False, fresh=["agent:ready"]),
+                     repo_id=ws.REPO_ID, snapshot="a" * 64, linked=[]),
+            ]
+            self.assertEqual(ws.tick(api, self.state, "abc", save), "scheduled")
+            self.assertEqual([c.args[1]["issue"] for c in inspect.call_args_list], [1, 1, 2])
+            self.assertEqual([c.args[1] for c in notify.call_args_list],
+                             ["PlanAgent", "ReleaseAgent", "Scheduler"])
+
+    def test_incomplete_reactions_require_full_inspection(self):
+        for reactions in (None, {}, {"rocket": False}, {"rocket": "0"}, {"rocket": -1}):
+            with self.subTest(reactions=reactions):
+                self.assertTrue(ws.flow.may_have_approval(dict(labels=[], reactions=reactions)))
+        self.assertTrue(ws.flow.may_have_approval(dict(labels=[{"name": "Agent:Ready"}],
+                                                      reactions={"rocket": 0})))
+        self.assertFalse(ws.flow.may_have_approval(dict(labels=[{"name": "agent:ready"},
+                                                                {"name": "agent:paused"}])))
+
     def test_setup_twice_and_conflict(self):
         for _ in range(2):
             ws.sessions(self.state, Mock())
