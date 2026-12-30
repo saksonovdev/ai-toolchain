@@ -160,7 +160,7 @@ def block(key, item):
                       *item["specs"], "<!-- SECTION:DESCRIPTION:END -->"])
 
 
-def cards(state, records):
+def cards(state, records, *, allow_missing=False):
     # Используем системный Psych в безопасном режиме без объектов и алиасов.
     parts = {}
     for name, content in state.items():
@@ -171,7 +171,7 @@ def cards(state, records):
     raw = json.dumps({k: v[0] for k, v in parts.items()})
     parsed = json.loads(run("ruby", "-rjson", "-ryaml", "-e",
                             "puts JSON.generate(JSON.parse(STDIN.read).transform_values { |v| YAML.safe_load(v) })",
-                            data=raw))
+                            data=raw, cwd=ROOT))
     result = {}
     for path, meta in parsed.items():
         key = re.fullmatch(r"backlog/tasks/task-(\d+)(?: - [^/]+)?\.md", path)[1]
@@ -182,7 +182,7 @@ def cards(state, records):
                 and body.count("<!-- SECTION:DESCRIPTION:BEGIN -->") == 1,
                 f"Конфликт #{key}. Сверьте заголовок и описание с реестром.")
         result[key] = (path, meta, body)
-    require(result.keys() == records.keys(), "Проверьте реестр и отсутствующие карточки.")
+    require(allow_missing or result.keys() == records.keys(), "Проверьте реестр и отсутствующие карточки.")
     return result
 
 
