@@ -160,6 +160,28 @@ def block(key, item):
                       *item["specs"], "<!-- SECTION:DESCRIPTION:END -->"])
 
 
+READ_METADATA = """
+def metadata(raw)
+  stream = YAML.parse_stream(raw)
+  raise unless stream.children.size == 1 && stream.children.first.root.mapping?
+  stream.each do |node|
+    next unless node.mapping?
+    keys = node.children.each_slice(2).map do |key, _|
+      raise unless key.scalar? && key.value != "<<"
+      key.value
+    end
+    raise unless keys.uniq == keys
+  end
+  YAML.safe_load(raw)
+end
+begin
+  puts JSON.generate(JSON.parse(STDIN.read).transform_values { |v| metadata(v) })
+rescue StandardError
+  exit 1
+end
+"""
+
+
 def cards(state, records, *, allow_missing=False):
     # Используем системный Psych в безопасном режиме без объектов и алиасов.
     parts = {}
@@ -169,9 +191,12 @@ def cards(state, records, *, allow_missing=False):
             require(not start)
             parts[name] = (meta, body)
     raw = json.dumps({k: v[0] for k, v in parts.items()})
-    parsed = json.loads(run("ruby", "-rjson", "-ryaml", "-e",
-                            "puts JSON.generate(JSON.parse(STDIN.read).transform_values { |v| YAML.safe_load(v) })",
-                            data=raw, cwd=ROOT))
+    # После safe_load дубликаты ключей уже не видны: последнее значение
+    # может скрыть зависимость. Проверяем дерево до сборки словаря.
+    try:
+        parsed = json.loads(run("ruby", "-rjson", "-ryaml", "-e", READ_METADATA, data=raw, cwd=ROOT))
+    except subprocess.CalledProcessError:
+        raise ValueError("Проверьте YAML карточек: нужен один документ без повторных ключей и слияний.") from None
     result = {}
     for path, meta in parsed.items():
         key = re.fullmatch(r"backlog/tasks/task-(\d+)(?: - [^/]+)?\.md", path)[1]

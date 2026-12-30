@@ -87,6 +87,18 @@ class Selection(unittest.TestCase):
             self.files = self.board()
             self.assertEqual(self.select(), 5)
 
+    def test_duplicate_keys_block_both_lanes(self):
+        path = "backlog/tasks/task-7 - GitHub.md"
+        original = self.files[path]
+        for field in ('dependencies: []', '"dependencies": []', 'labels: []', '<<: {dependencies: []}'):
+            self.files[path] = original.replace('dependencies: ["TASK-8"]',
+                                                'dependencies: ["TASK-8"]\n' + field)
+            for lane in (flow.PRIMARY, flow.MAINTENANCE):
+                for issue in self.issues.values():
+                    issue["labels"] = [dict(name="agent:maintenance")] if lane == flow.MAINTENANCE else []
+                with self.subTest(field=field, lane=lane), self.assertRaises(Failure):
+                    self.select(lane)
+
     def test_invalid_or_changed_snapshot(self):
         self.issues[5]["id"] = 999
         with self.assertRaises(Failure):
