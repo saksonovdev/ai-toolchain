@@ -102,6 +102,70 @@ class Board(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.preview()
 
+    def test_concurrent_edit_during_batch_keeps_cards_and_registry_consistent(self):
+        self.source.return_value = {"7": ITEM, "8": dict(ITEM, id=80, url=ITEM["url"][:-1] + "8")}
+        board.main("sync", self.preview())
+        before = board.files()
+        second = self.card.with_name("task-8 - GitHub.md")
+        self.source.return_value = {k: dict(v, title="Новое " + k)
+                                    for k, v in self.source.return_value.items()}
+        token = self.preview()
+        write = Path.write_bytes
+        note = "\nЗаметка редактора\n"
+
+        def edit_after_first(path, data):
+            result = write(path, data)
+            if path.name == self.card.name:
+                second.write_text(second.read_text() + note)
+            return result
+
+        with patch.object(Path, "write_bytes", edit_after_first), self.assertRaises(ValueError):
+            board.main("sync", token)
+        before[second.relative_to(board.BOARD).as_posix()] += note
+        self.assertEqual(board.files(), before)
+        self.assertRegex(self.preview(), r"^[0-9a-f]{64}$")
+
+    def test_edit_between_last_check_and_exchange(self):
+        board.main("sync", self.preview())
+        before = board.files()
+        self.source.return_value = {"7": dict(ITEM, title="Переименование")}
+        token = self.preview()
+        exchange = board.exchange
+        note = "\nЗаметка при обмене\n"
+        first = True
+
+        def race(live, staged):
+            nonlocal first
+            if first:
+                first = False
+                self.card.write_text(self.card.read_text() + note)
+            exchange(live, staged)
+
+        with patch.object(board, "exchange", race), self.assertRaises(ValueError):
+            board.main("sync", token)
+        before[self.card.relative_to(board.BOARD).as_posix()] += note
+        self.assertEqual(board.files(), before)
+        board.main("sync", self.preview())
+        self.assertTrue(self.card.read_text().endswith(note))
+
+    def test_keep_both_versions_if_edited_on_both_sides_of_exchange(self):
+        board.main("sync", self.preview())
+        self.source.return_value = {"7": dict(ITEM, title="Переименование")}
+        token = self.preview()
+        exchange = board.exchange
+
+        def race(live, staged):
+            self.card.write_text(self.card.read_text() + "\nПервая заметка\n")
+            exchange(live, staged)
+            self.card.write_text(self.card.read_text() + "\nВторая заметка\n")
+
+        with patch.object(board, "exchange", race), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, "обе версии"):
+            board.main("sync", token)
+        saved, = (board.BOARD / ".git").glob("backlog-*/backlog/tasks/*.md")
+        self.assertIn("Первая заметка", saved.read_text())
+        self.assertIn("Вторая заметка", self.card.read_text())
+
     def test_isolated_publication(self):
         board.main("sync", self.preview())
         token = board.digest(board.EMPTY, board.EMPTY, board.files())

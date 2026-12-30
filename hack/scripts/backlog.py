@@ -1,11 +1,13 @@
 """Локальная доска владельца. GitHub Apps используются только для чтения."""
 
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -100,18 +102,19 @@ def init():
     print(BOARD)
 
 
-def files():
+def files(directory=None):
+    directory = directory or BOARD
     result = {}
     def fail(error):
         raise error
 
-    for root, dirs, names in os.walk(BOARD, onerror=fail):
+    for root, dirs, names in os.walk(directory, onerror=fail):
         if Path(root) == BOARD:
             dirs.remove(".git")
         require(all(not (Path(root) / d).is_symlink() for d in dirs))
         for filename in names:
             path = Path(root) / filename
-            name = path.relative_to(BOARD).as_posix()
+            name = path.relative_to(directory).as_posix()
             require(not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1
                     and not os.access(path, os.X_OK))
             require(allowed_file(name), "Посторонний файл. Проверьте состав дерева плана.")
@@ -231,6 +234,46 @@ def digest(*values):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def exchange(left, right):
+    # macOS: RENAME_SWAP меняет местами два непустых каталога на одном томе.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renamex_np", None)
+    require(rename is not None, "Для обмена каталогов нужна macOS.")
+    rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    if rename(os.fsencode(left), os.fsencode(right), 0x00000002) != 0:
+        raise OSError(ctypes.get_errno(), "Не удалось обменять каталоги доски.")
+
+
+def publish_batch(state, updated, tip):
+    staging = Path(tempfile.mkdtemp(prefix="backlog-", dir=BOARD / ".git"))
+    live = BOARD / "backlog"
+    staged = staging / "backlog"
+    cleanup = True
+    try:
+        for name, value in sorted(updated.items()):
+            path = staging / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value.encode())
+        require(files(staging) == updated and files() == state and head() == tip)
+        # При прерывании обмена сохраняем оба дерева до ручной сверки.
+        cleanup = False
+        exchange(live, staged)
+        # Между сверкой и обменом редактор мог сохранить правку в старое дерево.
+        try:
+            require(files(staging) == state and head() == tip)
+        except BaseException:
+            require(files() == updated,
+                    f"Изменены обе версии плана. Сверьте доску с .git/{staging.name}/backlog.")
+            exchange(live, staged)
+            cleanup = files(staging) == updated
+            raise
+        cleanup = True
+    finally:
+        if cleanup:
+            shutil.rmtree(staging)
+        else:
+            print(f"Сохранена копия для сверки: .git/{staging.name}/backlog.", file=sys.stderr)
+
+
 def sync(state, known, existing, tip, upstream, confirm):
     incoming = read_issues(known)
     updated = plan(state, known, existing, incoming)
@@ -248,20 +291,7 @@ def sync(state, known, existing, tip, upstream, confirm):
     require(confirm == token and read_issues(known) == incoming
             and remote() == upstream and head() == tip and files() == state,
             "Данные изменились. Повторите предварительный просмотр.")
-    with tempfile.TemporaryDirectory(dir=BOARD / ".git") as tmp:
-        for name, value in updated.items():
-            if value != state.get(name):
-                path = Path(tmp) / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(value)
-        require(files() == state and head() == tip)
-        for name in sorted(updated, key=lambda n: n == INDEX):
-            if updated[name] != state.get(name):
-                target = BOARD / name
-                target.parent.mkdir(exist_ok=True)
-                require(not target.is_symlink() and (target.read_text() if target.exists() else None)
-                        == state.get(name))
-                (Path(tmp) / name).replace(target)
+    publish_batch(state, updated, tip)
 
 
 def operate(command, expected):
