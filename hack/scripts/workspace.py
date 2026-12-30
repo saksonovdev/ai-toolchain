@@ -109,7 +109,7 @@ def api(cfg, record):
     return gh.API(record, client, token, approvers=cfg.get("approvers", []))
 
 
-def oc(method, path, body=None):
+def oc_page(method, path, body=None):
     cmd = ["opencode", "api", method, path]
     if body is not None:
         cmd += ["--data", json.dumps(body)]
@@ -125,9 +125,32 @@ def oc(method, path, body=None):
                              result.stderr.strip(), re.I)):
         raise gh.TemporaryFailure("Временная ошибка соединения с OpenCode.")
     require(result.returncode == 0, "Проверьте OpenCode API и состояние операции до повтора.")
+    if method == "patch" and not result.stdout.strip():
+        return {"data": None}
     response = json.loads(result.stdout)
-    require("data" in response, "OpenCode не подтвердил операцию. Сверьте сессии и таймер.")
-    return response["data"]
+    require(isinstance(response, dict) and "data" in response,
+            "OpenCode не подтвердил операцию. Сверьте сессии и таймер.")
+    return response
+
+
+def oc(method, path, body=None):
+    page = oc_page(method, path, body)
+    if method != "get" or not path.startswith("/api/session?"):
+        return page["data"]
+    items = []
+    seen = set()
+    while True:
+        cursor = page.get("cursor")
+        require(isinstance(page["data"], list) and isinstance(cursor, dict) and "next" in cursor,
+                "Неполная страница поиска OpenCode. Сверьте сессии.")
+        items.extend(page["data"])
+        token = cursor["next"]
+        if token is None:
+            return items
+        require(isinstance(token, str) and token and token not in seen,
+                "Некорректный курсор поиска OpenCode. Сверьте сессии.")
+        seen.add(token)
+        page = oc_page("get", "/api/session?cursor=" + quote(token, safe=""))
 
 
 def titles(role):
@@ -172,7 +195,8 @@ def session_plan(state):
 
 def sessions(state, save, roles=ROLES):
     for role, path, title in session_plan(state):
-        item = oc("patch", path, {"title": title})
+        oc("patch", path, {"title": title})
+        item = oc("get", path)
         require(check_session(role, item) == state[role] and item["title"] == title,
                 "Переименование не подтверждено. Сверьте сессию.")
     for role in roles:

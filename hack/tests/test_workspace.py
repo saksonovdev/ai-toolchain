@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import os
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,60 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import local_config as local
 import workspace as ws
+
+
+class SessionApiTest(unittest.TestCase):
+    @patch.object(ws.subprocess, "run")
+    def test_patch_without_body_requires_readback(self, run):
+        state = {"Scheduler": "ses_old"}
+        old = dict(id="ses_old", title="ai-toolchain · Scheduler", time={},
+                   location=dict(directory=str(ws.ROOT)))
+        new = dict(old, title=ws.titles("Scheduler")[0])
+        path = "/api/session/ses_old"
+
+        def response(cmd, **kwargs):
+            method, url = cmd[2:4]
+            if method == "patch":
+                self.assertEqual((url, json.loads(cmd[-1])), (path, {"title": new["title"]}))
+                return Mock(returncode=0, stdout=b"")
+            self.assertEqual(method, "get")
+            if url == path:
+                data = next(reads)
+            elif url == ws.AUTOMATION:
+                data = []
+            else:
+                data = [old] if url.endswith("%20Scheduler") else []
+            return Mock(returncode=0, stdout=json.dumps(dict(data=data, cursor={"next": None})))
+
+        run.side_effect = response
+        for result in (old, dict(new, id="ses_other"), dict(new, location={}), new):
+            reads = iter([old, result])
+            if result == new:
+                ws.sessions(state, Mock(), roles=())
+            else:
+                with self.assertRaises(ws.Failure):
+                    ws.sessions(state, Mock(), roles=())
+            self.assertEqual(run.call_args.args[0][2:], ["get", path])
+
+    @patch.object(ws.subprocess, "run")
+    def test_conflict_after_archived_page(self, run):
+        title = ws.titles("Scheduler")[0]
+        archived = dict(title=title, time={"archived": 1})
+        active = dict(title=title, time={}, id="ses_other")
+
+        def response(cmd, **kwargs):
+            self.assertEqual(cmd[2], "get")
+            if "cursor=" in cmd[3]:
+                self.assertEqual(cmd[3], "/api/session?cursor=a%2Fb%2B")
+                data, token = [active], None
+            else:
+                data, token = [archived] * 50, "a/b+"
+            return Mock(returncode=0, stdout=json.dumps(dict(data=data, cursor={"next": token})))
+
+        run.side_effect = response
+        with self.assertRaisesRegex(ws.Failure, "вне манифеста"):
+            ws.sessions({}, Mock())
+        self.assertEqual(run.call_count, 4)
 
 
 class WorkspaceTest(unittest.TestCase):
