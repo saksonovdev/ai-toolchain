@@ -172,12 +172,27 @@ def verify_checkouts(api):
     return {"status": "clean", "repo_id": api.repo_id, "sha": sha}
 
 
-def select(api, lane=PRIMARY):
-    queue = gh_issues.run(api, "queue", {})
+def may_have_approval(issue):
+    """Сводка исключает явные пропуски, но никогда не даёт допуска."""
+    labels = gh_issues.label_names(issue["labels"])
+    if gh_issues.PAUSED in labels:
+        return False
+    reactions = issue.get("reactions")
+    rockets = reactions.get("rocket") if isinstance(reactions, dict) else None
+    return gh_issues.READY in labels or type(rockets) is not int or rockets != 0
+
+
+def select(api, lane=PRIMARY, *, queue=None):
+    if queue is None:
+        queue = gh_issues.run(api, "queue", {})
     peer = read_state(dispatch(other(lane)), api.repo_id)[0]
-    numbers = sorted(number(row["number"]) for row in queue if route(row) == lane
-                     and (not peer or row["number"] != peer["issue"]))
-    require(len(numbers) == len(set(numbers)))
+    candidates = {}
+    for row in queue:
+        if route(row) == lane and (not peer or row["number"] != peer["issue"]):
+            n = number(row["number"])
+            require(n not in candidates)
+            candidates[n] = may_have_approval(row)
+    numbers = sorted(n for n, possible in candidates.items() if possible)
     if BACKLOG_ACCEPTED:
         # Восстановление pending работает и с минимальным комплектом доверенного CLI.
         import backlog_selection

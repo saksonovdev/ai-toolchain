@@ -289,7 +289,6 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
     retry = attempt and attempt.get("retry") and state["enabled"]
     if retry and state.get(sent) != attempt["attempt"]:
         retry_issue(client, attempt, attempt["attempt"])
-    selected = not attempt and state["enabled"] and issues and flow.select(client, lane)[0]
 
     def send(role, text):
         state[sending] = role
@@ -305,6 +304,8 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         send("ReleaseAgent", "Оцени выпуск по AGENTS.md: SHA, CI, SemVer, эффект для "
                "читателей, очередь, PR и рекомендация для " + sha + READ_ONLY)
         state["last_main"] = sha
+        # Обрыв при выборе задачи не должен повторять оба уведомления.
+        save()
     if retry:
         if state.get(sent) == attempt["attempt"]:
             return "pending"
@@ -326,7 +327,7 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         return "finished"
     if not state["enabled"]:
         return "monitor"
-    if selected:
+    if issues and flow.select(client, lane, queue=issues)[0]:
         scope = (" Обслуживание: только Scheduler, восстановление, GitHub CLI, ревью, CI и их тесты. "
                  "При иной цели, включая книгу, остановись." if maintenance else "")
         send(scheduler, SCHEDULE.replace("checkout:verify", "checkout:verify" + option)
