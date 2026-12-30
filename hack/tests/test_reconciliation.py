@@ -903,6 +903,7 @@ class Reconciliation(unittest.TestCase):
         self.refused_completion(payload)
         self.assertEqual(resume(), "recover-review")
         self.assertIn("Шаг: recover-review", deliveries[-1])
+        session["title"] = "DevAgent · " + session["title"]
         # Ревьюер снова остановился на том же состоянии: повторной доставки нет.
         with self.operations() as ops:
             payload["generation"] = ops.state["generation"]

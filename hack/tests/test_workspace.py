@@ -28,7 +28,12 @@ class WorkspaceTest(unittest.TestCase):
     def oc(self, method, path, body=None):
         self.calls.append((method, path))
         if path.startswith("/api/session?"):
-            return []
+            from urllib.parse import unquote
+            return [s for s in self.roles.values() if unquote(path.split("=")[1]) in s["title"]]
+        if method == "patch":
+            item = self.roles[path.split("/")[-1]]
+            item.update(body)
+            return item
         if path == "/api/session":
             key = "ses_" + str(len(self.roles))
             self.roles[key] = dict(body, id=key, time={})
@@ -140,10 +145,59 @@ urllib.request.urlopen = fake
             ws.timer(self.state, create=True)
         self.assertEqual(len(self.entries), 1)
         self.assertEqual(len(self.roles), 3)
+        self.assertEqual([s["title"].split(" · ", 1)[1] for s in self.roles.values()],
+                         ["SchedulerAgent · основная очередь", "PlanAgent", "ReleaseAgent"])
         self.assertFalse(self.state["enabled"])
         self.entries.append(self.entries[0])
         with self.assertRaises(ws.Failure):
             ws.timer(self.state, create=True)
+
+    def test_migration_resumes_by_id(self):
+        from copy import deepcopy
+        ws.sessions(self.state, Mock())
+        ws.timer(self.state, create=True)
+        for role in ws.DISPLAY:
+            key = self.state.setdefault(role, "ses_" + role)
+            self.roles[key] = dict(id=key, title="ai-toolchain · " + role, time={},
+                                   location=dict(directory=str(ws.ROOT)), history=["prior"])
+        self.state.update(enabled=True, sending="Scheduler", retry_sent="a" * 32,
+                          maintenance_sending="MaintenanceScheduler")
+        before = deepcopy((self.state, self.entries))
+        save = Mock()
+
+        def interrupted(method, path, body=None):
+            item = self.oc(method, path, body)
+            if method == "patch":
+                raise ws.Failure("Обрыв")
+            return item
+
+        with patch.object(ws, "oc", side_effect=interrupted), self.assertRaisesRegex(ws.Failure, "Обрыв"):
+            ws.sessions(self.state, save)
+        for _ in range(2):
+            ws.sessions(self.state, save)
+        self.assertEqual(before, (self.state, self.entries))
+        save.assert_not_called()
+        self.assertEqual(sum(m == "patch" for m, _ in self.calls), 3)
+        for role, name in ws.DISPLAY.items():
+            item = self.roles[self.state[role]]
+            self.assertEqual(item["title"], "ai-toolchain · " + name)
+            self.assertEqual(item["history"], ["prior"])
+
+    def test_orphan_stops_before_first_creation(self):
+        for name in ("CodeReviewAgent", "ReviewAgent", "MaintenanceScheduler"):
+            self.roles["ses_other"] = dict(title="ai-toolchain · " + name, time={})
+            with self.assertRaisesRegex(ws.Failure, "вне манифеста"):
+                ws.sessions(self.state, Mock())
+        self.assertTrue(all(m == "get" for m, _ in self.calls))
+
+    def test_conflicting_titles_block_timer(self):
+        ws.sessions(self.state, Mock())
+        self.roles["ses_other"] = dict(self.roles["ses_0"], id="ses_other",
+                                       title="ai-toolchain · Scheduler")
+        self.calls.clear()
+        with self.assertRaisesRegex(ws.Failure, "Неоднозначная"):
+            ws.sessions(self.state, Mock())
+        self.assertTrue(all(m == "get" for m, _ in self.calls))
 
     def test_legacy_action_migration(self):
         ws.sessions(self.state, Mock())
@@ -261,6 +315,14 @@ urllib.request.urlopen = fake
         with store.locked() as lock:
             saved, previous = store.snapshot()
             ws.flow.save(store, lock, previous, dict(saved, sending="Scheduler"))
+        for role in ("Scheduler", "MaintenanceScheduler"):
+            self.roles[saved[role]]["title"] = "ai-toolchain · " + role
+        before = store.snapshot()[0]
+        for _ in range(2):
+            ws.configure("sessions", client, "abc")
+        self.assertEqual(store.snapshot()[0], before)
+        self.assertEqual(ws.pending(), row)
+        self.assertEqual(len(self.entries), 1)
         with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
                 patch.object(ws.flow.gh_issues, "run", return_value=[{}]), \
                 patch.object(ws.flow, "select", return_value=({"issue": 8}, 88)), \

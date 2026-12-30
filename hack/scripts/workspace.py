@@ -26,6 +26,9 @@ REPO_ID = 1483171763
 OWNER = 226251363
 NAME = "ai-toolchain:implement-issue"
 ROLES = ("Scheduler", "PlanAgent", "ReleaseAgent")
+DISPLAY = {"Scheduler": "SchedulerAgent · основная очередь",
+           "MaintenanceScheduler": "SchedulerAgent · обслуживание",
+           "CodeReviewAgent": "ReviewAgent"}
 AUTOMATION = "/api/experimental/automation"
 TREES = ROOT.parent / "ai-toolchain.worktrees"
 TRIGGER = {"type": "every", "every": "15 minutes", "tz": "Europe/Moscow"}
@@ -127,24 +130,55 @@ def oc(method, path, body=None):
     return response["data"]
 
 
+def titles(role):
+    return tuple(dict.fromkeys("ai-toolchain · " + name for name in (DISPLAY.get(role, role), role)))
+
+
 def check_session(role, item):
-    require(isinstance(item, dict) and item.get("title") == "ai-toolchain · " + role
+    require(isinstance(item, dict) and item.get("title") in titles(role)
             and isinstance(item.get("location"), dict) and item["location"].get("directory") == str(ROOT)
             and isinstance(item.get("id"), str) and re.fullmatch(r"ses_[A-Za-z0-9]+", item["id"])
             and isinstance(item.get("time"), dict) and not item["time"].get("archived"),
-            "Сверьте имя, каталог и состояние сессии " + role)
+            "Сверьте имя, каталог и состояние сессии " + DISPLAY.get(role, role) + f" ({role}).")
     return item["id"]
 
 
-def sessions(state, save, roles=ROLES):
-    for role in roles:
-        title = "ai-toolchain · " + role
-        if role in state:
-            require(check_session(role, oc("get", "/api/session/" + state[role])) == state[role])
+def session_plan(state):
+    # Сначала проверяем весь план, включая роли, которые создаются отдельно.
+    rename = []
+    require("ReviewAgent" not in state and "SchedulerAgent" not in state,
+            "Неизвестный ключ сессии. Сверьте исходные привязки и маршруты.")
+    for role in (*ROLES, "MaintenanceScheduler", "CodeReviewAgent"):
+        names = titles(role)
+        matches = [s for name in names for s in oc("get", "/api/session?search=" + quote(name))
+                   if s["title"] == name and not s["time"].get("archived")]
+        if role not in state:
+            require(not matches, f"Сессия {names[0]} вне манифеста. Сверьте ID до повтора.")
             continue
-        matches = [s for s in oc("get", "/api/session?search=" + quote(title))
-                   if s["title"] == title and not s["time"].get("archived")]
-        require(not matches, "Сессия уже существует вне манифеста. Сверьте её до повтора.")
+        path = "/api/session/" + state[role]
+        item = oc("get", path)
+        require(len(matches) == 1 and check_session(role, matches[0]) == state[role]
+                and check_session(role, item) == state[role] and matches[0]["title"] == item["title"],
+                f"Неоднозначная привязка {names[0]}. Сверьте ID и заголовки.")
+        if item["title"] != names[0]:
+            rename.append((role, path, names[0]))
+    if "timer" in state:
+        timer(state)
+    else:
+        require(not any(a["name"] == NAME and a["status"] != "done" for a in oc("get", AUTOMATION)),
+                "Таймер вне манифеста. Сверьте привязку до настройки.")
+    return rename
+
+
+def sessions(state, save, roles=ROLES):
+    for role, path, title in session_plan(state):
+        item = oc("patch", path, {"title": title})
+        require(check_session(role, item) == state[role] and item["title"] == title,
+                "Переименование не подтверждено. Сверьте сессию.")
+    for role in roles:
+        title = titles(role)[0]
+        if role in state:
+            continue
         item = oc("post", "/api/session", {"title": title, "location": {"directory": str(ROOT)}})
         state[role] = check_session(role, item)
         save()
@@ -282,6 +316,7 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
     option = " LANE=maintenance" if maintenance else ""
     attempt = pending(lane)
     if attempt and state["enabled"] and not attempt.get("retry") and "issue_id" in attempt:
+        print(f"Scheduler → Reconciliation Loop: сверка выдачи ({lane}).", file=sys.stderr)
         return reconciliation.reconcile(client, attempt, binding()[0], sha, oc)
     issues = flow.gh_issues.run(client, "queue", {})
     released = not maintenance and any(r["tag_name"] == "v0.1.0" and not r["draft"] and not r["prerelease"]
@@ -291,9 +326,12 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         retry_issue(client, attempt, attempt["attempt"])
 
     def send(role, text):
+        agent = DISPLAY.get(role, role)
+        print(f"Scheduler: выбрана передача поручения → {agent}.", file=sys.stderr)
         state[sending] = role
         save()
-        notify(state, role, text)
+        notify(state, role, f"{agent}. " + text)
+        print(f"OpenCode: поручение для {agent} принято.", file=sys.stderr)
         del state[sending]
 
     if not maintenance and state.get("last_main") != sha:
@@ -416,6 +454,7 @@ def enable_maintenance(state, save):
     require("MaintenanceScheduler" not in state and state["enabled"],
             "Сверьте состояние основной очереди и сессию обслуживания.")
     confirm("После отдельной приёмки очереди обслуживания введите", "maintenance " + str(REPO_ID))
+    session_plan(state)
     # Не берём долгую блокировку основной выдачи, если она уже существует.
     for lane in (flow.PRIMARY, flow.MAINTENANCE):
         store = flow.dispatch(lane)
@@ -457,6 +496,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
         if maintenance:
             require("MaintenanceScheduler" in state, "Сначала пройдите приёмку очереди обслуживания.")
         roles = ("MaintenanceScheduler",) if maintenance else ROLES
+        if command == "monitor" and "timer" not in state:
+            session_plan(state)
         item = checked_timer(state, create=command == "monitor", roles=roles)
         if command == "maintenance":
             require(item["status"] == "active" and not client.approvers)
@@ -566,6 +607,7 @@ def main(command, lane=flow.PRIMARY):
     if command in ("status", "stop"):
         return configure(command, None, sha)
     if command == "tick":
+        print("Timer: начало такта Scheduler.", file=sys.stderr)
         return tick_queues(cfg, record, sha)
     if command == "run" and os.environ.get("RETRY"):
         expected = os.environ["RETRY"]

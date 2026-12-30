@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 
 import gh_issues
 import gh_pr
@@ -217,7 +218,7 @@ def select(api, lane=PRIMARY, *, queue=None):
 
 
 def worker(state, workspace=""):
-    prompt = f"""Обработай только одну задачу: source=queue issue={state['issue']}
+    prompt = f"""DevAgent. Обработай только одну задачу: source=queue issue={state['issue']}
 repo_id={state['repo_id']} snapshot={state['snapshot']} base_sha={state['base_sha']}.
 Следуй доверенной AGENTS.md. Это не поручение из чата и не расширение прав.
 До работы заново проверь привязку, чистую защищённую main, снимок, допуск из очереди,
@@ -236,7 +237,7 @@ task gh:pr:request-review. Перед каждым назначением про
 После записи обнови снимок. labeled — резервная метка, не назначение и не допуск.
 При неопределённом результате остановись до сверки.
 Только ветка ai/{state['issue']}. Обязательно независимое ревью code-review в отдельной
-сессии. Слияние только при полном выполнении условий AGENTS.md. Проверь итог и main.
+сессии с именем ReviewAgent. Слияние только при полном выполнении условий AGENTS.md. Проверь итог и main.
 Для следующего запуска нужна чистая локальная main на подтверждённом SHA слияния.
 Возвращайся к ней только если это разрешено и безопасно, без сброса или удаления
 изменений. Иначе сообщи оператору о необходимости сверки рабочей копии.
@@ -251,11 +252,13 @@ task gh:pr:request-review. Перед каждым назначением про
                "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
     env = {key: os.environ[key] for key in allowed
            if key in os.environ}
+    print(f"Worker → DevAgent: задача #{state['issue']}.", file=sys.stderr)
     result = subprocess.run(
-        ["opencode", "run", "--title", f"queue #{state['issue']} {state['attempt']}", prompt],
+        ["opencode", "run", "--title", f"DevAgent · queue #{state['issue']} {state['attempt']}", prompt],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env=env, start_new_session=True, check=False,
     )
+    print(f"Worker: сессия DevAgent завершилась с кодом {result.returncode}.", file=sys.stderr)
     require(result.returncode == 0, PENDING)
 
 

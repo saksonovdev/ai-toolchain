@@ -107,9 +107,20 @@ task workspace:environment:bootstrap
 | `task workspace:environment:install` | Готовит каталог деревьев, хук и скиллы |
 | `task workspace:apps:connect` | Подключает или проверяет GitHub Apps |
 | `task workspace:checkout:verify` | Сверяет `main`, хук, попытку и очередь |
-| `task workspace:agents:setup` | Создаёт Scheduler, PlanAgent и ReleaseAgent |
+| `task workspace:agents:setup` | Настраивает сессии агентов |
 | `task workspace:automation:setup` | Создаёт таймер с интервалом 15 минут |
 | `task workspace:automation:status` | Сессии, таймер, `enabled` и попытка |
+
+При установке создаются SchedulerAgent основной очереди, PlanAgent и
+ReleaseAgent. При обновлении повторите `task workspace:agents:setup`.
+Команда сверяет
+ID сессий и таймера и меняет только заголовки привязанных сессий:
+`Scheduler` → `SchedulerAgent · основная очередь`, `MaintenanceScheduler` →
+`SchedulerAgent · обслуживание`, `CodeReviewAgent` → `ReviewAgent`.
+Ключи манифеста остаются прежними. Отдельные сессии ревью именуйте
+ReviewAgent при запуске. При конфликте заголовков сверьте ID и каталог
+до повтора. После обрыва повторная настройка пропустит уже обновлённые
+заголовки. Сохраните `pending`, `sending` и журналы операций.
 
 Статус можно читать во время такта Scheduler. Команда проверяет сессии,
 таймер и журнал без блокировки записи. Если манифест `workspace` изменился
@@ -123,7 +134,7 @@ task workspace:environment:bootstrap
 такт можно запустить в OpenCode Automations вручную. В первый такт и при
 смене SHA PlanAgent сверяет OpenSpec с задачами и PR, ReleaseAgent
 оценивает выпуск. Обе роли работают только на чтение. Автоматическая
-публикация предложений пока не включена. Scheduler получает поручение
+публикация предложений пока не включена. SchedulerAgent получает поручение
 на разработку только после включения и при наличии кандидата.
 Если уже есть действующий таймер с тем же именем без локальной привязки,
 сверьте его вручную. Не восстанавливайте ID с другого компьютера.
@@ -175,9 +186,9 @@ task workspace:automation:status
    ожидайте `active`, `enabled: true`. Оставьте Mac включённым с доступом
    к сети, сервису OpenCode и разблокированной связке ключей.
 4. Для проверки выберите одну реальную задачу. Владелец ставит 🚀
-   на самом issue или метку `agent:ready`. В следующем такте Scheduler
+   на самом issue или метку `agent:ready`. В следующем такте SchedulerAgent
    проверяет обсуждение и запускает `task workspace:issue:run` для одной задачи.
-   Сверьте `git worktree list`, сессию `queue #…`, новый PR, независимое
+   Сверьте `git worktree list`, сессию `DevAgent · queue #…`, новый PR, независимое
    ревью, CI и итоговый SHA. Не подтверждайте результат заранее.
 
 ### Очередь обслуживания
@@ -194,7 +205,7 @@ task workspace:automation:status
 таймер и сверенные журналы. Убедитесь, что нет незавершённого слияния
 и исполнителей со старой версией CLI. Сохраните имеющийся `pending`.
 Выполните `task workspace:maintenance:enable` и подтвердите
-`maintenance 1483171763`. Команда создаёт сессию `MaintenanceScheduler`
+`maintenance 1483171763`. Команда создаёт сессию `SchedulerAgent · обслуживание`
 на том же таймере. При потере ответа сверьте статус и сессии до повтора.
 
 В `task workspace:automation:status` сравните `attempt` основной очереди
@@ -207,7 +218,7 @@ task workspace:checkout:verify LANE=maintenance
 ```
 
 У каждой очереди своя блокировка, сессия исполнителя и срок ожидания.
-Только соответствующий Scheduler вызывает `task workspace:issue:run`
+Только SchedulerAgent нужного маршрута вызывает `task workspace:issue:run`
 с тем же `LANE` после проверки допуска и обсуждений. Один номер нельзя
 выдать дважды. При смене метки во время работы сохраните выдачу
 в исходной очереди, сверьте историю и приостановите запись до решения.
@@ -280,14 +291,14 @@ PY
 
 Из основной копии вызовите `task workspace:attempt:confirm-stop` и введите
 `stopped-before-write` и точный ID через пробел. Сохранится `pending`
-с `retry: true`. После восстановления Scheduler сверит допуск и обсуждения
+с `retry: true`. После восстановления SchedulerAgent сверит допуск и обсуждения
 и сможет передать этот ID в `workspace:issue:run` как `RETRY`.
 Повтор использует прежнее чистое дерево и новый ID. Старое подтверждение
 больше не действует. При временной ошибке чтения до выдачи процесс
 `issue:run` ждёт до срока из `availability-retry`, заново проверяет
 привязку и исходный ID. Второе сообщение Scheduler не требуется.
 Если сообщение уже отправлено, а процесс прерван,
-сверьте сессию Scheduler. При `sending` проверьте результат операции
+сверьте сессию SchedulerAgent. При `sending` проверьте результат операции
 в OpenCode до любых дальнейших действий.
 
 Для закрытия попытки без повтора после ручной сверки вызовите `task workspace:attempt:acknowledge`
