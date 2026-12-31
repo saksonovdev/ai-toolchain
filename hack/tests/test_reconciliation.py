@@ -208,13 +208,17 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
         self.assertFalse(self.prompts)
 
-    def test_suspend_keeps_pr_and_requires_confirmed_push(self):
+    def paused_pr(self):
         self.paused_worker()
-        self.review_setup()
+        payload = self.review_setup()
         self.git.side_effect = self.local
         self.view["issue"]["assignees"] = [self.api.bots["develop"]]
         self.view["pulls"][0]["history"] = [dict(event="labeled", label={"name": "agent:code-review"},
                                                  actor=self.api.bots["develop"])]
+        return payload
+
+    def test_suspend_keeps_pr_and_requires_confirmed_push(self):
+        self.paused_pr()
         self.assertRaises(rc.Failure, self.pause_tick)
         with self.operations() as ops:
             ops.begin(dict(command="push", sha=HEAD))
@@ -225,6 +229,67 @@ class Reconciliation(unittest.TestCase):
         self.view.update(linked=[], pulls=[])
         self.assertRaises(rc.Failure, rc.restore, self.api, "primary", {}, BASE, self.oc)
         self.assertEqual(self.store.snapshot()[0]["suspended"][0]["pr"], 3)
+
+    def test_suspend_prepared_review_only_before_publication(self):
+        payload = self.paused_pr()
+        with self.operations() as ops:
+            ops.begin(dict(command="push", sha=HEAD))
+            ops.confirm(sha=HEAD)
+        admitted = dict(self.view, admission=dict(paused=False, fresh=["rocket"], pause_at=None))
+        rc.read_view.side_effect = [admitted, self.view]
+        with rc.directory(self.target):
+            self.assertRaises(rc.Failure, rc.guarded_write, self.api, "review", payload, rc.gh_pr.run)
+            with rc.gh_review.locked(self.api) as journal:
+                row = journal.latest(3)
+                self.assertEqual(row["status"], "prepared")
+        with self.operations() as ops:
+            self.assertIsNone(ops.state["intent"])
+        checks = self.replace(rc.gh_runtime, "GitHub").return_value.call
+        checks.return_value = dict(total_count=1, check_runs=[])
+        self.assertRaises(rc.Failure, self.pause_tick)
+        checks.return_value["check_runs"].append(dict(head_sha=HEAD, external_id=rc.gh_review.external_id(self.api, row)))
+        self.assertRaises(rc.Failure, self.pause_tick)
+        checks.return_value = dict(total_count=0, check_runs=[])
+        self.api.reviews.append(dict(body=rc.gh_review.marker(row), user=self.api.bots["code-review"]))
+        self.assertRaises(rc.Failure, self.pause_tick)
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+        self.api.reviews.clear()
+        self.assertEqual(self.pause_tick(), "suspended")
+        self.assertIn("filter=all", checks.call_args.args[2])
+        self.api.main_sha = TIP
+        self.api.pr["base"]["sha"] = TIP
+        self.view["pulls"][0]["base_sha"] = TIP
+        self.view["admission"].update(paused=False, fresh=["rocket"], fresh_resume=["rocket"])
+        self.assertEqual(rc.restore(self.api, "primary", {}, TIP, self.oc), "restored")
+        self.assertEqual(self.review_step(TIP), "request-review")
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.prompts)
+
+    def test_closed_suspended_issue_does_not_block_tick(self):
+        self.paused_worker()
+        self.assertEqual(self.pause_tick(), "suspended")
+        saved = self.store.snapshot()[0]
+        self.view["issue"]["state"] = "closed"
+        self.view["admission"].update(paused=False, fresh=["rocket"], fresh_resume=["rocket"])
+        candidate = dict(ISSUE, number=8, id=88, issue_dependencies_summary={"blocked_by": 0})
+
+        def read(api, cmd, data):
+            if cmd == "queue":
+                return [candidate]
+            if data["issue"] == 7:
+                self.assertIs(data.get("allow_closed"), True)
+                return self.view
+            self.assertEqual(data["issue"], 8)
+            return dict(self.view, issue=candidate)
+
+        rc.gh_issues.run.side_effect = read
+        self.replace(workspace, "REPO_ID", 11)
+        self.replace(workspace, "binding").return_value = ({}, None)
+        notify = self.replace(workspace, "notify")
+        self.replace(workspace, "oc").side_effect = AssertionError("Закрытая задача не возобновляется")
+        self.assertEqual(workspace.tick(self.api, dict(enabled=True, last_main=BASE), BASE), "scheduled")
+        notify.assert_called_once()
+        self.assertEqual(self.store.snapshot()[0], saved)
 
     def test_route_changed_before_write(self):
         switched = dict(self.view, issue=dict(ISSUE, labels=[{"name": "agent:maintenance"}]))
