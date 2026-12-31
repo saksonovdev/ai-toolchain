@@ -822,20 +822,33 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
     return entry["id"], owner["id"], identity, token
 
 
+def privacy_meta_deadline(meta, now):
+    if (isinstance(meta, dict) and meta.get("remaining") == 0
+            and type(meta.get("reset")) is int and meta["reset"] > now):
+        return meta["reset"]
+    return 0
+
+
+def record_privacy_success(facts, role, now):
+    deadline = privacy_meta_deadline(facts.get("privacy_meta") if isinstance(facts, dict) else None, now)
+    if deadline > now:
+        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero", now=now)
+
+
 def audit_success_deadline(facts, now):
     deadline = 0
+    role_name = None
     for role in ROLES:
-        meta = facts.get(role, {}).get("privacy_meta")
-        if (isinstance(meta, dict) and meta.get("remaining") == 0
-                and type(meta.get("reset")) is int and meta["reset"] > now):
-            deadline = max(deadline, meta["reset"])
-    return deadline
+        current = privacy_meta_deadline(facts.get(role, {}).get("privacy_meta"), now)
+        if current > deadline:
+            deadline, role_name = current, role
+    return deadline, role_name
 
 
 def note_audit_success(facts, now):
-    deadline = audit_success_deadline(facts, now)
+    deadline, role = audit_success_deadline(facts, now)
     if deadline > now:
-        gh_audit.record_restriction(deadline, role=None, reason="remaining-zero", now=now)
+        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero", now=now)
     else:
         gh_audit.clear_restriction(now=now)
 
@@ -876,6 +889,7 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
             note_audit_success(all_facts, now)
         return all_facts
 
+    gh_audit.check_rollback(now)
     gh_audit.require_unrestricted(now=now)
     all_facts = {}
     try:
@@ -885,7 +899,9 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
                 verified_id, owner_id, bot, _ = verify_role(
                     api, cfg, role, keys[role], target=target, audit=True, facts=role_facts)
             except Failure as exc:
+                record_privacy_success(role_facts, role, now)
                 raise with_role(exc, role) from None
+            record_privacy_success(role_facts, role, now)
             if enrollment:
                 enrollment["owner_id"] = owner_id
                 bots[role] = bot
@@ -1147,7 +1163,9 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
     client = token = None
     role = None
     facts = {}
-    if command in WRITE_SIDE:
+    write_command = command in WRITE_SIDE or (
+        command in ("issue-approve", "issue-revoke") and data.get("confirm") is True)
+    if write_command:
         gh_audit.require_confirmation(cfg, record, now=int(time.time()))
     if not local:
         if sys.platform != "darwin":
@@ -1168,7 +1186,7 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
                 raise with_role(exc, role) from None
         if current() != cfg:
             raise Failure("Привязка изменилась. Повторите проверку.")
-        if command in WRITE_SIDE:
+        if write_command:
             confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
             gh_audit.require_role_facts(confirmation, role, facts)
         else:

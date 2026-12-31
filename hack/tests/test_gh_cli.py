@@ -1053,6 +1053,72 @@ class WorkflowTests(unittest.TestCase):
                 gh.audit_apps()
         self.assertEqual(json.loads(path.read_text())["state"], "invalidated")
 
+    def test_explicit_audit_repairs_corrupt_confirmation(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        path = self.audit_path()
+        for corrupted in (b"{broken", json.dumps({"schema_version": 1, "state": "bogus"}).encode()):
+            path.write_bytes(corrupted)
+            with patch.object(gh.time, "time", return_value=start + 10):
+                with self.assertRaises(gh.Failure):
+                    gh.status()
+                handler = Mock()
+                handler.run.return_value = {"ok": True}
+                with patch.dict(sys.modules, gh_issues=handler):
+                    with self.assertRaises(gh.Failure):
+                        self.invoke("assign", b'{"n":1}')
+                    handler.run.assert_not_called()
+                    self.assertEqual(self.invoke("queue"), {"ok": True})
+                gh.audit_apps()
+                self.assertEqual(json.loads(path.read_text())["state"], "confirmed")
+                self.assertEqual(gh.status()["repo_id"], 20)
+
+    def test_zero_remaining_success_persists_when_later_check_fails(self):
+        start = 1_800_000_000
+        reset = start + 900
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        original = self.apps.call
+
+        def first_role_zero_then_fail(step, method, path, credential, **kwargs):
+            if path == "/apps/code-review" and credential is None:
+                raise gh.Failure("нет доступа")
+            result = original(step, method, path, credential, **kwargs)
+            if path == "/apps/develop" and credential is None:
+                self.apps.last_meta = {"remaining": 0, "reset": reset}
+            return result
+
+        self.apps.log.clear()
+        with patch.object(self.apps, "call", side_effect=first_role_zero_then_fail), \
+                patch.object(gh.time, "time", return_value=start + 10):
+            with self.assertRaises(gh.Failure):
+                gh.audit_apps()
+        entry = json.loads(self.quota_path().read_text())["scopes"]["anonymous:api.github.com"]
+        self.assertEqual((entry["until"], entry["role"]), (reset, "develop"))
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 11):
+            with self.assertRaises(gh.RateLimited) as error:
+                gh.audit_apps()
+        self.assertEqual((error.exception.until, error.exception.role), (reset, "develop"))
+        self.assertFalse(self.apps.log)
+
+    def test_issue_approval_confirm_requires_valid_audit(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        cfg, record = self.current_binding()
+        handler = Mock(return_value={"ok": True})
+        with patch.object(gh.time, "time", return_value=start + 86401), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(gh.Failure, "истёк"):
+                gh.execute(cfg, record, handler, "issue-approve",
+                           {"ids": [1], "confirm": True, "planID": "plan"}, local=False)
+            handler.assert_not_called()
+            gh.execute(cfg, record, handler, "issue-approve",
+                       {"ids": [1], "confirm": False}, local=False)
+        handler.assert_called_once()
+
 
 class StorageTests(unittest.TestCase):
     def test_both_connect_modes_and_status_verify_the_same_binding(self):
