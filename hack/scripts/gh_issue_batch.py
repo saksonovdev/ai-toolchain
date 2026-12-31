@@ -60,6 +60,7 @@ def apply(api, plan):
             "Исключите приостановленные задачи. Сначала разберите причину паузы.")
     if not changes:
         return plan
+    guard = getattr(api, "write_guard", None)
     confirmed = []
     current = changes[0]["number"]
     try:
@@ -73,6 +74,8 @@ def apply(api, plan):
                     data = {"issue": current}
                     before = inspect_issue(api, data)
                     require(before["snapshot"] == entry["snapshot"])
+                    if guard:
+                        guard()
                     send(app, {"number": current, "snapshot": entry["snapshot"]})
                     receive(app, f"done {current}")
                     after = row(inspect_issue(api, data), plan["approve"])
