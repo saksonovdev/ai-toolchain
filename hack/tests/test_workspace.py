@@ -81,6 +81,9 @@ class WorkspaceTest(unittest.TestCase):
         self.addCleanup(api.stop)
 
     def oc(self, method, path, body=None):
+        if path.endswith("/prompt"):
+            self.assertIn("docs/agents/autodev.md", body["text"])
+            self.assertIn("Личный gh запрещён", body["text"])
         self.calls.append((method, path))
         if path.startswith("/api/session?"):
             from urllib.parse import unquote
@@ -276,6 +279,10 @@ urllib.request.urlopen = fake
         api = Mock()
         api.pages.return_value = []
         pending.return_value = None
+        with patch.object(ws.flow, "AUTODEV_RULES", Path("missing")):
+            self.assertRaises(ws.Failure, ws.tick, api, self.state, "abc")
+        self.assertNotIn("sending", self.state)
+        self.assertFalse(any(p.endswith("/prompt") for m, p in self.calls))
         self.assertEqual(ws.tick(api, self.state, "abc"), "monitor")
         self.state["enabled"] = True
         pending.return_value = {"status": "pending"}

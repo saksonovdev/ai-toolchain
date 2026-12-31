@@ -351,6 +351,7 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
 
     def send(role, text):
         agent = DISPLAY.get(role, role)
+        text = flow.autodev_prompt() + text
         print(f"Scheduler: выбрана передача поручения → {agent}.", file=sys.stderr)
         state[sending] = role
         save()
@@ -363,7 +364,7 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
                "недостающие задачи v0.1.0 и v0.2.0 без дублей для " + sha +
                ". Отбери самостоятельные изменения по AGENTS.md и покажи только "
                "прошедшие task gh:issue:preview предложения." + READ_ONLY)
-        send("ReleaseAgent", "Оцени выпуск по AGENTS.md: SHA, CI, SemVer, эффект для "
+        send("ReleaseAgent", "Оцени выпуск по регламенту AutoDev: SHA, CI, SemVer, эффект для "
                "читателей, очередь, PR и рекомендация для " + sha + READ_ONLY)
         state["last_main"] = sha
         # Обрыв при выборе задачи не должен повторять оба уведомления.
