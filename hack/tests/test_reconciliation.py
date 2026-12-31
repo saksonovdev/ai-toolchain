@@ -260,6 +260,12 @@ class Reconciliation(unittest.TestCase):
 
         self.assertEqual(resume(), "waiting-worker")
         active.clear()
+        with patch.object(rc.flow, "AUTODEV_RULES", self.target / "missing"):
+            self.assertRaisesRegex(rc.Failure, "AutoDev", resume)
+        self.assertFalse(calls)
+        with self.operations() as ops:
+            self.assertIsNone(ops.state.get("sending"))
+            self.assertEqual(ops.state["generation"], ATTEMPT["attempt"])
         self.assertEqual(resume(), "assign")
         # Исполнитель остановился и уже получил этот шаг: нужна сверка, не доставка.
         self.assertEqual(resume(), "reconcile:assign")
@@ -903,6 +909,8 @@ class Reconciliation(unittest.TestCase):
         self.refused_completion(payload)
         self.assertEqual(resume(), "recover-review")
         self.assertIn("Шаг: recover-review", deliveries[-1])
+        self.assertIn("docs/agents/autodev.md", deliveries[-1])
+        self.assertIn("Личный gh запрещён", deliveries[-1])
         session["title"] = "DevAgent · " + session["title"]
         # Ревьюер снова остановился на том же состоянии: повторной доставки нет.
         with self.operations() as ops:

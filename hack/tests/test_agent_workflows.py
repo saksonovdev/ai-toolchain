@@ -241,6 +241,36 @@ class DispatchTests(unittest.TestCase):
         self.worker.assert_not_called()
         self.assertEqual(self.invoke(STATUS)["status"], "idle")
 
+    def test_missing_or_untrusted_rules_before_reservation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "autodev.md"
+            original = gh.AUTODEV_RULES
+            with patch.object(gh, "AUTODEV_RULES", path):
+                self.assertRaises(Failure, self.invoke, RUN)
+                path.write_text("# Регламент AutoDev\n")
+                self.assertRaises(Failure, self.invoke, RUN)
+                path.unlink()
+                path.symlink_to(original)
+                self.assertRaises(Failure, self.invoke, RUN)
+        self.worker.assert_not_called()
+        self.assertEqual(self.invoke(STATUS)["status"], "idle")
+
+    def test_optional_workspace_rules_are_required_when_linked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder).resolve()
+            path = parent / "repo/docs/agents/autodev.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(gh.AUTODEV_RULES.read_bytes())
+            with patch.object(gh, "AUTODEV_RULES", path):
+                self.assertIn(str(path), gh.autodev_prompt())
+                (parent / "AGENTS.md").write_text("[Правила](AUTODEV.md)")
+                self.assertRaises(Failure, gh.autodev_prompt)
+                local = parent / "AUTODEV.md"
+                local.write_text("workspace-only-text")
+                prompt = gh.autodev_prompt()
+                self.assertIn(str(local), prompt)
+                self.assertNotIn("workspace-only-text", prompt)
+
     def test_success_and_session_contract(self):
         def worker(args, **options):
             state = self.invoke(STATUS)
@@ -249,7 +279,8 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(len(args), 5)
             for field in ("issue", "snapshot", "repo_id", "base_sha"):
                 self.assertIn(f"{field}={state[field]}", args[-1])
-            for required in ("source=queue", "AGENTS.md", "независимое ревью", "указания",
+            for required in ("docs/agents/autodev.md", "Личный gh запрещён", "### Условия слияния",
+                             "source=queue", "AGENTS.md", "независимое ревью", "указания",
                              "approve-development", "resume-development", "Не меняй approvers",
                              "После слияния обязательно", "только чтения", "все изменения",
                              "с последнего релиза", "очередь", "открытые PR", "SemVer",

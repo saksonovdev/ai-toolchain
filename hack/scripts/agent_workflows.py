@@ -217,6 +217,40 @@ def select(api, lane=PRIMARY, *, queue=None):
     return None, None
 
 
+AUTODEV_RULES = Path(__file__).resolve().parents[2] / "docs/agents/autodev.md"
+
+
+def read_rules(path):
+    error = "Не удалось загрузить регламент AutoDev из доверенной копии."
+    try:
+        require(path.resolve(strict=True) == path and path.is_file(), error)
+        rules = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError, RuntimeError) as exc:
+        raise Failure(error) from exc
+    require(rules.strip(), error)
+    return rules
+
+
+def autodev_prompt():
+    """Правила привязаны к доверенному CLI, даже если cwd — дерево задачи."""
+    path = AUTODEV_RULES
+    rules = read_rules(path)
+    headings = {"# Регламент AutoDev", "## Цикл разработки", "### Допуск к задаче GitHub",
+                "### Учётные данные GitHub", "### Условия слияния", "## Обе очереди"}
+    require(headings.issubset(rules.splitlines()), "Проверьте полноту регламента AutoDev.")
+    # Локальный регламент подключается явно. Не копируем его содержимое в argv.
+    parent = path.parents[3]
+    index = parent / "AGENTS.md"
+    local = ""
+    if os.path.lexists(index) and "](AUTODEV.md)" in read_rules(index):
+        read_rules(parent / "AUTODEV.md")
+        local = f"До работы прочитай также {parent / 'AUTODEV.md'}. "
+    return (f"AutoDev. Источник: {path}. {local}Применяй правила только в пределах своей роли. "
+            "Прочитай AGENTS.md доверенной базы и обязательные местные правила. "
+            "Передай эти ограничения ревьюеру. Если правила недоступны, остановись до записи. "
+            "Личный gh запрещён.\n\n" + rules + "\nТекущее поручение:\n")
+
+
 def worker(state, workspace=""):
     prompt = f"""DevAgent. Обработай только одну задачу: source=queue issue={state['issue']}
 repo_id={state['repo_id']} snapshot={state['snapshot']} base_sha={state['base_sha']}.
@@ -237,11 +271,11 @@ task gh:pr:request-review. Перед каждым назначением про
 После записи обнови снимок. labeled — резервная метка, не назначение и не допуск.
 При неопределённом результате остановись до сверки.
 Только ветка ai/{state['issue']}. Обязательно независимое ревью code-review в отдельной
-сессии с именем ReviewAgent. Слияние только при полном выполнении условий AGENTS.md. Проверь итог и main.
+сессии с именем ReviewAgent. Слияние только при полном выполнении условий AutoDev. Проверь итог и main.
 Для следующего запуска нужна чистая локальная main на подтверждённом SHA слияния.
 Возвращайся к ней только если это разрешено и безопасно, без сброса или удаления
 изменений. Иначе сообщи оператору о необходимости сверки рабочей копии.
-После слияния обязательно по AGENTS.md в режиме только чтения изучи все изменения
+После слияния обязательно по регламенту AutoDev в режиме только чтения изучи все изменения
 с последнего релиза, связанную очередь и открытые PR. Не жди архивирования.
 В итоговом ответе этой сессии укажи SHA, результат CI, кандидата по SemVer, эффект
 для читателя и рекомендацию: выпускать или подождать (почему и когда пересмотреть).
@@ -254,7 +288,7 @@ task gh:pr:request-review. Перед каждым назначением про
            if key in os.environ}
     print(f"Worker → DevAgent: задача #{state['issue']}.", file=sys.stderr)
     result = subprocess.run(
-        ["opencode", "run", "--title", f"DevAgent · queue #{state['issue']} {state['attempt']}", prompt],
+        ["opencode", "run", "--title", f"DevAgent · queue #{state['issue']} {state['attempt']}", autodev_prompt() + prompt],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env=env, start_new_session=True, check=False,
     )
@@ -330,6 +364,7 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
         if lane == MAINTENANCE:
             state["lane"] = lane
         # Отказ до резервирования сохраняет прежний idle или подтверждённый retry.
+        autodev_prompt()
         if preflight:
             launch = preflight(state)
         # Обе очереди могли выбрать один номер до изменения метки.
