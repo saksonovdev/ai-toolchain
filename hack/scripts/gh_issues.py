@@ -224,10 +224,11 @@ def linked_prs(api, issue, history):
     return sorted(linked)
 
 
-def read_issue(api, n):
+def read_issue(api, n, *, allow_closed=False):
     issue = api.get(f"/repos/{api.repo}/issues/{n}")
     require(number(issue["number"]) == n and "pull_request" not in issue
-            and issue["state"] == "open", "Выберите открытый issue, а не PR.")
+            and (issue["state"] == "open" or allow_closed and issue["state"] == "closed"),
+            "Выберите открытый issue. Для просмотра закрытой задачи укажите allow_closed: true.")
     number(issue["id"])
     return issue
 
@@ -271,11 +272,11 @@ def read_pull(api, target):
     return {"pr": {key: pr[key] for key in fields}, "sha": sha, "base_sha": text(pr["base"]["sha"])}
 
 
-def inspect_issue(api, data):
+def inspect_issue(api, data, *, allow_closed=False):
     n = number(data["issue"])
     number(api.owner_id)
     number(api.repo_id)
-    issue = read_issue(api, n)
+    issue = read_issue(api, n, allow_closed=allow_closed)
     users = []
     details = discussion(api, issue, users)
     reactions = api.pages(f"/repos/{api.repo}/issues/{n}/reactions")
@@ -298,7 +299,7 @@ def inspect_issue(api, data):
     for pull in pulls:
         require(read_pull(api, pull["pr"]["number"]) == {k: pull[k] for k in ("pr", "sha", "base_sha")},
                 "PR изменился. Получите новый снимок.")
-    require(read_issue(api, n) == issue, "Issue изменился. Получите новый снимок.")
+    require(read_issue(api, n, allow_closed=allow_closed) == issue, "Issue изменился. Получите новый снимок.")
     encoded = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
     result["snapshot"] = hashlib.sha256(encoded.encode()).hexdigest()
     return result
@@ -417,8 +418,11 @@ def run(api, command, data):
         if command == "queue":
             return [item for item in api.pages(f"{root}?state=open")
                     if "pull_request" not in item and item["state"] == "open"]
+        if command == "manage-issue":
+            from gh_issue_management import manage
+            return manage(api, data)
         if command == "issue":
-            view = inspect_issue(api, data)
+            view = inspect_issue(api, data, allow_closed=data.get("allow_closed") is True)
             if data.get("workspace_base") is True:
                 # Отдельное чтение с ролью develop также для локального
                 # commit и ревью. Снимок обсуждения остаётся совместимым.
