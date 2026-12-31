@@ -91,6 +91,13 @@ tasks:
     cmds:
       - sh hack/scripts/gh-cli.sh create-issue
 
+  issue:manage:
+    desc: Изменить задачу GitHub по прямому поручению владельца или сверить результат
+    interactive: true
+    silent: true
+    cmds:
+      - sh hack/scripts/gh-cli.sh manage-issue
+
   issue:assign:
     desc: Добавить develop исполнителем принятой задачи
     interactive: true

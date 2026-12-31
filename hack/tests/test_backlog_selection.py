@@ -45,7 +45,8 @@ class Selection(unittest.TestCase):
             return self.branch
         return self.issues[int(path.split("/")[-1])]
 
-    def view(self, api, data):
+    def view(self, api, data, *, allow_closed=False):
+        self.assertFalse(allow_closed)
         n = data["issue"]
         return dict(issue=self.issues[n], repo_id=10, snapshot="b" * 64, linked=[],
                     admission=dict(fresh=n != 11, paused=n == 12))
