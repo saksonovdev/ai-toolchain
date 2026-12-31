@@ -93,7 +93,7 @@ class Operations:
 
 
 @contextmanager
-def locked(attempt, cfg):
+def locked(attempt, cfg, *, suspended=None):
     target = TREES / f"ai-{attempt['issue']}"
     require(not TREES.is_symlink() and not target.is_symlink() and (target / ".git").is_file()
             and not (target / ".git").is_symlink(), STALE)
@@ -105,23 +105,35 @@ def locked(attempt, cfg):
         store = Store("github-operations")
         with store.locked() as lock:
             with directory(ROOT):
-                require(gh_runtime.current() == cfg and
-                        flow.current_attempt(attempt["repo_id"], attempt["issue"]) == attempt, STALE)
+                require(gh_runtime.current() == cfg, STALE)
+                if suspended is None:
+                    require(flow.current_attempt(attempt["repo_id"], attempt["issue"]) == attempt, STALE)
+                else:
+                    rows = []
+                    store_lane = flow.dispatch(attempt.get("lane", flow.PRIMARY))
+                    active, _ = flow.read_state(store_lane, attempt["repo_id"], suspended=rows)
+                    require(not active and suspended in rows and suspended["attempt"] == attempt, STALE)
             yield Operations(store, lock, attempt)
 
 
-def admitted(view, state):
-    status = view["admission"]
+def same_target(view, state):
     issue = view["issue"]
     require(flow.route(issue) == state.get("lane", flow.PRIMARY),
             "Маршрут изменился. Сверьте обе очереди до продолжения.")
     require(view["repo_id"] == state["repo_id"] and issue["id"] == state["issue_id"]
             and issue["number"] == state["issue"] and issue["state"] == "open"
-            and goal(issue) == state["goal"] and status["paused"] is False
-            and status["fresh"] and (not status["pause_at"] or status["fresh_resume"]),
+            and goal(issue) == state["goal"],
             "Изменились задача, допуск или пауза. Сверьте историю issue.")
     require(len(view["pulls"]) <= 1 and view["linked"] == [p["pr"]["number"] for p in view["pulls"]],
             "Сверьте связь issue с единственным PR.")
+
+
+def admitted(view, state):
+    same_target(view, state)
+    status = view["admission"]
+    require(status["paused"] is False and status["fresh"]
+            and (not status["pause_at"] or status["fresh_resume"]),
+            "Изменились допуск или пауза. Сверьте историю issue.")
 
 
 def expected(api, command, data):
@@ -519,8 +531,7 @@ def check_old_snapshot(api, ops, pr, base, journal, remote):
     review_recovery.verify_base(api, row, base, ROOT)
 
 
-def choose(api, ops, view, base, journal):
-    admitted(view, ops.state)
+def inspect_branch(api, ops, view, base, journal):
     branch = f"ai/{ops.state['issue']}"
     head = gh_pr.sha(_git("rev-parse", "HEAD"))
     remote = remote_head(api, branch)
@@ -536,6 +547,13 @@ def choose(api, ops, view, base, journal):
                 and gh_pr.text(pr["body"]).splitlines()[0] == f"Closes #{data['issue']}", UNKNOWN)
         if item["base_sha"] != base:
             check_old_snapshot(api, ops, pr, base, journal, remote)
+    return head, remote, pr
+
+
+def choose(api, ops, view, base, journal):
+    admitted(view, ops.state)
+    head, remote, pr = inspect_branch(api, ops, view, base, journal)
+    branch = f"ai/{ops.state['issue']}"
     if ops.state["intent"] is not None:
         return recover_effect(api, ops, view, head, remote, pr, journal, current_base=base)
     require((pr and pr["number"]) == ops.pull_number(), UNKNOWN)
@@ -558,6 +576,8 @@ def choose(api, ops, view, base, journal):
         return "pr"
     published = ops.last("pr")
     require(published, UNKNOWN)
+    item = view["pulls"][0]
+    data = {"pr": pr["number"], "sha": remote, "base_sha": base, "issue": ops.state["issue"]}
     if published["sha"] != head:
         return "update-pr"
     row = journal.latest(data["pr"])
@@ -589,7 +609,7 @@ def choose(api, ops, view, base, journal):
     return ci_step(api, data, checks)
 
 
-def resume(api, attempt, cfg, base, oc):
+def worker_session(attempt, oc, *, check_tree=False):
     from urllib.parse import quote
 
     title = f"queue #{attempt['issue']} {attempt['attempt']}"
@@ -599,11 +619,86 @@ def resume(api, attempt, cfg, base, oc):
             and sessions[0]["location"]["directory"] == str(TREES / f"ai-{attempt['issue']}"), STALE)
     session = sessions[0]["id"]
     require(re.fullmatch("ses_[A-Za-z0-9]+", session), STALE)
-    if session in oc("get", "/api/session/active"):
+    active = oc("get", "/api/session/active")
+    require(isinstance(active, dict), STALE)
+    if check_tree:
+        # Ревьюер может ещё работать после выхода DevAgent.
+        for key in active:
+            require(re.fullmatch("ses_[A-Za-z0-9]+", key), STALE)
+            item = oc("get", "/api/session/" + key)
+            require(item["id"] == key and item["location"]["directory"] != str(TREES / f"ai-{attempt['issue']}"),
+                    "Сверьте активные сессии рабочего дерева до смены резерва.")
+    return session, session in active
+
+
+def check_effects(api, ops, view, base, journal):
+    same_target(view, ops.state)
+    require(ops.state["intent"] is None and not ops.state.get("sending") and not ops.last("merge"), UNKNOWN)
+    head, remote, pr = inspect_branch(api, ops, view, base, journal)
+    issue = ops.state["issue"]
+    branch = f"ai/{issue}"
+    require((pr and pr["number"]) == ops.pull_number(), UNKNOWN)
+    if pr:
+        row = journal.latest(pr["number"])
+        require(row and row["status"] in ("success", "failure", "rejected", "stale")
+                or not row and not ops.last("review") and not any(
+                    gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
+        if row and "review_id" in row:
+            gh_review.reread(api, row, allow_dismissed=True)
+        request = ops.last("request-review")
+        if request and not (row and "review_id" in row):
+            require(labeled(api, view["pulls"][0], "code-review") or gh_pr.requested(
+                api, pr["node_id"], {"sha": remote, "base_sha": pr["base"]["sha"]}), UNKNOWN)
+    assigned = any(gh_pr.bot(api, u, "develop") for u in view["issue"]["assignees"])
+    require(bool(ops.last("assign")) == (assigned or labeled(api, view, "develop")), UNKNOWN)
+    push = ops.last("push")
+    require(remote == (push and push["sha"]), UNKNOWN)
+    if ops.last("commit") or head != ops.state["base_sha"] or remote:
+        gh_history.verify(api, branch, [head] + ([remote] if remote else []), published=remote, issue=issue)
+    with directory(ROOT):
+        owner, _ = Store("github-main-update").snapshot()
+        require(owner is None or owner == {"idle": True}, UNKNOWN)
+
+
+def transition(api, attempt, ops, view, base, oc, journal, session, dispatch, restored=None):
+    store, lock, previous, rows = dispatch
+    check_effects(api, ops, view, base, journal)
+    issue = ops.state["issue"]
+    require(flow.protected_main(api) == base and gh_issues.run(
+        api, "issue", {"issue": issue})["snapshot"] == view["snapshot"], STALE)
+    require(worker_session(attempt, oc, check_tree=True) == (session, False), STALE)
+    if restored:
+        require(restored["session"] == session and restored["generation"] == ops.state["generation"]
+                and restored["pr"] == ops.pull_number(), STALE)
+        state = attempt
+        rows = [r for r in rows if r != restored]
+    else:
+        # При сбое до замены манифеста остаётся pending с погашенным поколением.
+        ops.save(generation=secrets.token_hex(16))
+        state = {"status": "idle", "repo_id": api.repo_id}
+        rows = [*rows, dict(attempt=attempt, session=session, generation=ops.state["generation"],
+                            pause_at=view["admission"]["pause_at"], pr=ops.pull_number())]
+    with directory(ROOT), Store("github-reservation").locked():
+        lane = attempt.get("lane", flow.PRIMARY)
+        peers = []
+        peer, _ = flow.read_state(flow.dispatch(flow.other(lane)), api.repo_id, suspended=peers)
+        require((not peer or peer["issue"] != issue) and all(
+            r["attempt"]["issue"] != issue and (not r["pr"] or r["pr"] != ops.pull_number())
+            for r in peers), STALE)
+        flow.save_dispatch(store, lock, previous, state, rows)
+
+
+def resume(api, attempt, cfg, base, oc, dispatch=None):
+    session, active = worker_session(attempt, oc)
+    if active:
         return "waiting-worker"
     with locked(attempt, cfg) as ops, gh_review.locked(api) as journal:
         require(not ops.state.get("sending"), "Сверьте доставку продолжения в OpenCode.")
         view = gh_issues.run(api, "issue", {"issue": attempt["issue"]})
+        if dispatch and view["admission"]["paused"] is True:
+            gh_issues.timestamp(view["admission"]["pause_at"])
+            transition(api, attempt, ops, view, base, oc, journal, session, dispatch)
+            return "suspended"
         step = choose(api, ops, view, base, journal)
         if step in ("confirmed", "waiting-ci"):
             return step
@@ -633,15 +728,39 @@ def resume(api, attempt, cfg, base, oc):
         return step
 
 
+def restore(api, lane, cfg, base, oc):
+    store = flow.dispatch(lane)
+    with store.locked() as lock:
+        rows = []
+        current, previous = flow.read_state(store, api.repo_id, suspended=rows)
+        require(not current and not cfg.get("approvers"), STALE)
+        for row in rows:
+            attempt = row["attempt"]
+            view = gh_issues.run(api, "issue", {"issue": attempt["issue"]})
+            status = view["admission"]
+            if status["paused"] or not status["fresh"] or not status["fresh_resume"]:
+                continue
+            require(gh_issues.timestamp(status["pause_at"]) >= gh_issues.timestamp(row["pause_at"]), STALE)
+            if not flow.independent(view["issue"]):
+                continue
+            session, active = worker_session(attempt, oc)
+            require(not active, STALE)
+            with locked(attempt, cfg, suspended=row) as ops, gh_review.locked(api) as journal:
+                admitted(view, ops.state)
+                transition(api, attempt, ops, view, base, oc, journal, session, (store, lock, previous, rows), row)
+                return "restored"
+
+
 def reconcile(api, attempt, cfg, base, oc):
     store = flow.dispatch(attempt.get("lane", flow.PRIMARY))
     with store.locked() as lock:
-        current, previous = flow.read_state(store, api.repo_id)
+        rows = []
+        current, previous = flow.read_state(store, api.repo_id, suspended=rows)
         require(current == attempt and "issue_id" in attempt and not cfg.get("approvers"), STALE)
         issue = api.get(f"/repos/{api.repo}/issues/{attempt['issue']}")
         require(issue["id"] == attempt["issue_id"], STALE)
         if issue["state"] == "open":
-            return resume(api, attempt, cfg, base, oc)
+            return resume(api, attempt, cfg, base, oc, (store, lock, previous, rows))
         confirm_merge(api, attempt, attempt["issue_id"])
-        flow.save(store, lock, previous, {"status": "idle", "repo_id": api.repo_id})
+        flow.save_dispatch(store, lock, previous, {"status": "idle", "repo_id": api.repo_id}, rows)
         return "completed"

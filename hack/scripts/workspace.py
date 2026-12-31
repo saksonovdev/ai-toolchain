@@ -252,8 +252,8 @@ def timer(state, create=False):
     return item
 
 
-def pending(lane=flow.PRIMARY):
-    attempt, manifest = flow.read_state(flow.dispatch(lane), REPO_ID)
+def pending(lane=flow.PRIMARY, *, suspended=None):
+    attempt, manifest = flow.read_state(flow.dispatch(lane), REPO_ID, suspended=suspended)
     if manifest is None:
         require(lane == flow.PRIMARY and not any(TREES.glob("ai-*/.local/config/github-operations")),
                 "Журнал выдачи утрачен. Сверьте деревья задач и GitHub.")
@@ -323,11 +323,12 @@ def retry_issue(client, attempt, expected):
 def confirm_stop(lane=flow.PRIMARY):
     store = flow.dispatch(lane)
     with store.locked() as lock:
-        attempt, previous = flow.read_state(store, REPO_ID)
+        rows = []
+        attempt, previous = flow.read_state(store, REPO_ID, suspended=rows)
         require(attempt and "retry" not in attempt, flow.PENDING)
         confirm("Исполнитель завершён до первой записи, неопределённых операций нет. Введите",
                 "stopped-before-write " + attempt["attempt"])
-        flow.save(store, lock, previous, dict(attempt, retry=True))
+        flow.save_dispatch(store, lock, previous, dict(attempt, retry=True), rows)
         return {"status": "pending", "retry": True}
 
 
@@ -338,7 +339,12 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
     sending = "maintenance_sending" if maintenance else "sending"
     sent = "maintenance_retry_sent" if maintenance else "retry_sent"
     option = " LANE=maintenance" if maintenance else ""
-    attempt = pending(lane)
+    suspended = []
+    attempt = pending(lane, suspended=suspended)
+    if not attempt and suspended and state["enabled"]:
+        result = reconciliation.restore(client, lane, binding()[0], sha, oc)
+        if result:
+            return result
     if attempt and state["enabled"] and not attempt.get("retry") and "issue_id" in attempt:
         print(f"Scheduler → Reconciliation Loop: сверка выдачи ({lane}).", file=sys.stderr)
         return reconciliation.reconcile(client, attempt, binding()[0], sha, oc)
@@ -381,7 +387,8 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         return "retry"
     if attempt:
         return "pending"
-    if released and not issues and not ("MaintenanceScheduler" in state and pending(flow.MAINTENANCE)):
+    if released and not issues and not suspended and not ("MaintenanceScheduler" in state and
+            (pending(flow.MAINTENANCE, suspended=suspended) or suspended)):
         state["enabled"] = False
         state["sending"] = "pause"
         save()
@@ -659,8 +666,11 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
         return flow.handle(client, "select-issue", {})
     if command == "verify":
         flow.check_journals()
-        attempt = pending(lane)
+        rows = []
+        attempt = pending(lane, suspended=rows)
         return {"sha": sha, "attempt": attempt or "idle",
+                "suspended": [{"issue": r["attempt"]["issue"], "pause_at": r["pause_at"],
+                               "pr": r["pr"]} for r in rows],
                 "selection": attempt or flow.handle(client, "select-issue", {}, lane=lane)}
     require(command in ("sessions", "monitor", "start", "tick", "run", "maintenance"))
     if command in ("start", "run"):

@@ -79,7 +79,9 @@ def manage(api, data):
     store = Store(f"github-issue-{api.repo_id}-{data['issue']}")
     with primary.locked(), maintenance.locked(), store.locked() as lock:
         flow.check_journals()
-        active = [flow.read_state(s, api.repo_id)[0] for s in (primary, maintenance)]
+        held = []
+        active = [flow.read_state(s, api.repo_id, suspended=held)[0] for s in (primary, maintenance)]
+        active.extend(row["attempt"] for row in held)
         flow.clean_main(api)
         history, previous = store.snapshot()
         if previous is None:

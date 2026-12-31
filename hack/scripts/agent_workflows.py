@@ -89,16 +89,37 @@ def check_journals(state=None):
             "Утрачен журнал очереди или обновления main. Сверьте обе попытки.")
 
 
-def read_state(store, repo_id):
+def read_state(store, repo_id, *, suspended=None):
     state, previous = store.snapshot()
     if state is None:
         return None, previous
+    state = state.copy()
+    rows = state.pop("suspended", [])
+    require(isinstance(rows, list))
+    seen = set()
+    for row in rows:
+        require(set(row) == {"attempt", "pause_at", "session", "pr", "generation"})
+        attempt = row["attempt"]
+        validate_attempt(store, repo_id, attempt)
+        require("issue_id" in attempt and "retry" not in attempt and attempt["issue"] not in seen
+                and re.fullmatch(r"ses_[A-Za-z0-9]+", row["session"])
+                and hex_id(row["generation"], 32) and gh_issues.timestamp(row["pause_at"])
+                and (row["pr"] is None or number(row["pr"])))
+        seen.add(attempt["issue"])
+    if suspended is not None:
+        suspended.extend(rows)
     require(number(state.get("repo_id")) == repo_id,
             "Журнал относится к другой привязке GitHub. Проверьте его вручную.")
     if state == {"status": "idle", "repo_id": repo_id}:
         return None, previous
+    validate_attempt(store, repo_id, state)
+    require(state["issue"] not in seen)
+    return state, previous
+
+
+def validate_attempt(store, repo_id, state):
     required = {"status", "repo_id", "issue", "attempt", "snapshot", "base_sha"}
-    require(dispatch(state.get("lane", PRIMARY)).parts == store.parts
+    require(number(state["repo_id"]) == repo_id and dispatch(state.get("lane", PRIMARY)).parts == store.parts
             and set(state) - {"retry", "issue_id", "lane"} == required
             and ("issue_id" not in state or number(state["issue_id"]))
             and state.get("retry", True) is True
@@ -106,7 +127,23 @@ def read_state(store, repo_id):
             and number(state["issue"]) and hex_id(state["attempt"], 32)
             and hex_id(state["snapshot"], 64) and hex_id(state["base_sha"], 40),
             "Журнал запуска не совпадает с привязкой или повреждён. Проверьте его вручную.")
-    return state, previous
+
+
+def save_dispatch(store, lock, previous, state, suspended):
+    save(store, lock, previous, dict(state, suspended=suspended) if suspended else state)
+
+
+def independent(issue):
+    summary = issue.get("issue_dependencies_summary")
+    return (isinstance(summary, dict) and type(summary.get("blocked_by")) is int
+            and summary["blocked_by"] == 0)
+
+
+def reservations(repo_id, lane):
+    rows = []
+    read_state(dispatch(lane), repo_id, suspended=rows)
+    peer, _ = read_state(dispatch(other(lane)), repo_id, suspended=rows)
+    return peer, {r["attempt"]["issue"] for r in rows}
 
 
 def save(store, lock, previous, state):
@@ -186,10 +223,11 @@ def may_have_approval(issue):
 def select(api, lane=PRIMARY, *, queue=None):
     if queue is None:
         queue = gh_issues.run(api, "queue", {})
-    peer = read_state(dispatch(other(lane)), api.repo_id)[0]
+    peer, held = reservations(api.repo_id, lane)
     candidates = {}
     for row in queue:
-        if route(row) == lane and (not peer or row["number"] != peer["issue"]):
+        if (route(row) == lane and (not peer or row["number"] != peer["issue"])
+                and row["number"] not in held):
             n = number(row["number"])
             require(n not in candidates)
             candidates[n] = may_have_approval(row)
@@ -202,7 +240,8 @@ def select(api, lane=PRIMARY, *, queue=None):
     for n in numbers:
         view = gh_issues.run(api, "issue", {"issue": n})
         admission = view["admission"]
-        if (route(view["issue"]) != lane or admission["paused"] or not admission["fresh"]
+        if (route(view["issue"]) != lane or held and not independent(view["issue"])
+                or admission["paused"] or not admission["fresh"]
                 or admission.get("pause_at") and not admission["fresh_resume"] or view["linked"]):
             continue
         require(number(view["repo_id"]) == api.repo_id and number(view["issue"]["number"]) == n
@@ -334,11 +373,12 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
     if command == "attempt-status":
         return read_state(store, api.repo_id)[0] or idle
     with store.locked() as lock:
-        pending, previous = read_state(store, api.repo_id)
+        suspended = []
+        pending, previous = read_state(store, api.repo_id, suspended=suspended)
         if command == "acknowledge-attempt":
             require(pending and pending["attempt"] == data["attempt"],
                     "Нет такой активной попытки. Сверьте agent:attempt:status.")
-            save(store, lock, previous, idle)
+            save_dispatch(store, lock, previous, idle, suspended)
             return {**pending, "status": "acknowledged"}
         if pending and command == "select-issue":
             return pending
@@ -370,15 +410,18 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
         # Обе очереди могли выбрать один номер до изменения метки.
         with Store("github-reservation").locked():
             check_journals()
-            peer = read_state(dispatch(other(lane)), api.repo_id)[0]
-            require(not peer or peer["issue"] != state["issue"], PENDING)
-            save(store, lock, previous, state)
+            peer, held = reservations(api.repo_id, lane)
+            require((not peer or peer["issue"] != state["issue"]) and state["issue"] not in held, PENDING)
+            if held:
+                view = gh_issues.run(api, "issue", {"issue": state["issue"]})
+                require(view["snapshot"] == state["snapshot"] and independent(view["issue"]), PENDING)
+            save_dispatch(store, lock, previous, state, suspended)
         try:
             saved, previous = read_state(store, api.repo_id)
             require(saved == state)
             (launch or worker)(state)
             pr = (confirm_result or completed)(refresh() if refresh else api, state, issue_id)
-            save(store, lock, previous, idle)
+            save_dispatch(store, lock, previous, idle, suspended)
         except (Failure, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError,
                 AttributeError, IndexError):
             raise Failure(PENDING) from None

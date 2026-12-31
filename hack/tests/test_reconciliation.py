@@ -118,6 +118,114 @@ class Reconciliation(unittest.TestCase):
                 self.assertRaises(rc.Failure, rc.admitted, view, ops.state)
             self.assertRaises(rc.Failure, rc.admitted, dict(self.view, issue=dict(ISSUE, body="Другое")), ops.state)
 
+    def paused_worker(self):
+        self.view["admission"].update(paused=True, fresh=[], pause_at="2026-01-01T10:00:00Z")
+        self.view["issue"].update(issue_dependencies_summary={"blocked_by": 0})
+        self.views = {7: self.view}
+        self.replace(rc.gh_issues, "run").side_effect = lambda api, cmd, data: self.views[data["issue"]]
+        self.replace(self.api, "pages").return_value = []
+        get = self.api.get
+        self.replace(self.api, "get").side_effect = lambda path: ISSUE if path.endswith("/issues/7") else get(path)
+        self.git.side_effect = lambda *a: BASE if a == ("rev-parse", "HEAD") else self.local(*a)
+        self.session = dict(id="ses_test", title="DevAgent · queue #7 " + ATTEMPT["attempt"], time={},
+                            location=dict(directory=str(self.target)))
+        self.active, self.prompts = {}, []
+
+        def oc(method, path, body=None):
+            if method == "post":
+                self.prompts.append(path)
+            elif path.endswith("/active"):
+                return self.active
+            elif path.endswith("/ses_review"):
+                return dict(self.session, id="ses_review", title="ReviewAgent")
+            else:
+                return [self.session]
+
+        self.oc = oc
+
+    def pause_tick(self):
+        return rc.reconcile(self.api, ATTEMPT, {}, BASE, self.oc)
+
+    def test_suspend_select_independent_and_restore_same_attempt(self):
+        self.paused_worker()
+        draft = self.target / "draft"
+        draft.write_text("A")
+        self.assertEqual(self.pause_tick(), "suspended")
+        rows = []
+        current, previous = rc.flow.read_state(self.store, 11, suspended=rows)
+        self.assertIsNone(current)
+        self.assertEqual(rows[0]["attempt"], ATTEMPT)
+        self.assertNotEqual(rows[0]["generation"], ATTEMPT["attempt"])
+        self.assertRaises(rc.Failure, rc.flow.current_attempt, 11, 7)
+        self.assertIsNone(rc.restore(self.api, "primary", {}, BASE, self.oc))
+        for n, summary in ((8, {"blocked_by": 1}), (9, {}), (10, {"blocked_by": 0})):
+            self.views[n] = dict(self.view, issue=dict(ISSUE, number=n, id=100 + n,
+                                 issue_dependencies_summary=summary),
+                                 admission=dict(paused=False, fresh=["rocket"]))
+        queue = [v["issue"] for v in self.views.values()]
+        self.assertEqual(rc.flow.select(self.api, queue=queue)[0]["issue"], 10)
+        self.view["issue"]["labels"] = [{"name": "agent:maintenance"}]
+        self.assertEqual(rc.flow.select(self.api, "maintenance", queue=queue), (None, None))
+        self.view["issue"]["labels"] = []
+        self.view["admission"].update(paused=False, fresh=["rocket"])
+        self.assertIsNone(rc.restore(self.api, "primary", {}, BASE, self.oc))
+        self.view["admission"]["fresh_resume"] = ["rocket"]
+
+        def launch(other):
+            self.assertEqual(other["issue"], 10)
+            self.assertEqual(rc.flow.current_attempt(11, 10), other)
+            self.assertRaises(rc.Failure, rc.restore, self.api, "primary", {}, BASE, self.oc)
+
+        rc.gh_issues.run.side_effect = lambda api, cmd, data: queue if cmd == "queue" else self.views[data["issue"]]
+        with patch.object(rc.flow, "clean_main", return_value=BASE):
+            result = rc.flow.handle(self.api, "implement-issue", {}, launch=launch, confirm_result=lambda *_: 4)
+        self.assertEqual(result["status"], "completed")
+        self.view["issue"]["body"] = "Новая цель"
+        self.assertRaises(rc.Failure, rc.restore, self.api, "primary", {}, BASE, self.oc)
+        self.view["issue"]["body"] = ISSUE["body"]
+        self.assertEqual(rc.restore(self.api, "primary", {}, BASE, self.oc), "restored")
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+        self.assertEqual(draft.read_text(), "A")
+        self.assertEqual(self.pause_tick(), "assign")
+        self.assertEqual(self.pause_tick(), "reconcile:assign")
+        self.assertEqual(self.prompts, ["/api/session/ses_test/prompt"])
+
+    def test_no_suspend_with_live_worker_unknown_delivery_or_effect(self):
+        self.paused_worker()
+        self.active["ses_test"] = {}
+        self.assertEqual(self.pause_tick(), "waiting-worker")
+        self.active.clear()
+        self.active["ses_review"] = {}
+        self.assertRaises(rc.Failure, self.pause_tick)
+        self.active.clear()
+        with self.operations() as ops:
+            ops.save(sending="a" * 64)
+        self.assertRaises(rc.Failure, self.pause_tick)
+        with self.operations() as ops:
+            ops.save(sending=None)
+            ops.begin(dict(command="assign", parent=BASE))
+        self.assertRaises(rc.Failure, self.pause_tick)
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+        self.assertFalse(self.prompts)
+
+    def test_suspend_keeps_pr_and_requires_confirmed_push(self):
+        self.paused_worker()
+        self.review_setup()
+        self.git.side_effect = self.local
+        self.view["issue"]["assignees"] = [self.api.bots["develop"]]
+        self.view["pulls"][0]["history"] = [dict(event="labeled", label={"name": "agent:code-review"},
+                                                 actor=self.api.bots["develop"])]
+        self.assertRaises(rc.Failure, self.pause_tick)
+        with self.operations() as ops:
+            ops.begin(dict(command="push", sha=HEAD))
+            ops.confirm(sha=HEAD)
+        self.assertEqual(self.pause_tick(), "suspended")
+        self.assertEqual(self.store.snapshot()[0]["suspended"][0]["pr"], 3)
+        self.view["admission"].update(paused=False, fresh=["rocket"], fresh_resume=["rocket"])
+        self.view.update(linked=[], pulls=[])
+        self.assertRaises(rc.Failure, rc.restore, self.api, "primary", {}, BASE, self.oc)
+        self.assertEqual(self.store.snapshot()[0]["suspended"][0]["pr"], 3)
+
     def test_route_changed_before_write(self):
         switched = dict(self.view, issue=dict(ISSUE, labels=[{"name": "agent:maintenance"}]))
         self.replace(rc, "read_view").side_effect = [self.view, switched]
