@@ -25,10 +25,15 @@ class TemporaryFailure(Failure):
     def __init__(self, message, until=0):
         super().__init__(message)
         self.until = until
+        self.role = None
 
 
 class RateLimited(TemporaryFailure):
     """Готовая диагностика лимита без тела ответа и учётных данных."""
+
+
+class PrivacyViolation(Failure):
+    """Явное нарушение приватности Apps отменяет подтверждение аудита."""
 
 
 def query_fields(query):
@@ -86,7 +91,7 @@ def pagination(link, endpoints, filters, page, last, *, issues=False, cursor_mod
 
 
 class API:
-    def __init__(self, record, client, token, *, approvers=_MISSING):
+    def __init__(self, record, client, token, *, approvers=_MISSING, write_guard=None):
         from gh_approvers import validate
 
         self.repo = record["repo"]
@@ -98,6 +103,7 @@ class API:
         self.review_app_id = int(record["app_ids"]["code-review"])
         self.token = token
         self._client = client
+        self.write_guard = write_guard
 
     def _request(self, method, path, payload=None, expected=200, *, page=False):
         endpoint = path.partition("?")[0]
@@ -107,8 +113,11 @@ class API:
                 or not (endpoint == "/graphql" or endpoint == prefix or endpoint.startswith(prefix + "/"))
                 or "\\" in unquote(endpoint) or any(p in (".", "..") for p in unquote(endpoint).split("/"))):
             raise Failure("Проверьте роль и путь запроса к выбранному репозиторию.")
-        if getattr(self, "before_write", None) and method != "GET" and (
-                endpoint != "/graphql" or payload["query"].lstrip().startswith("mutation")):
+        write = method != "GET" and (
+            endpoint != "/graphql" or payload["query"].lstrip().startswith("mutation"))
+        if write and self.write_guard:
+            self.write_guard()
+        if write and getattr(self, "before_write", None):
             self.before_write()
         return self._client.call("Запрос GitHub", method, path, self.token,
                                  expected=expected, payload=payload, page=page)

@@ -185,8 +185,16 @@ class APITests(unittest.TestCase):
     def verify(self, changes=None):
         log = []
         with patch.object(gh, "app_jwt", return_value="mock-jwt"):
-            gh.verify_role(API("develop", log, changes), CFG, "develop", KEYS["develop"])
+            gh.verify_role(API("develop", log, changes), CFG, "develop", KEYS["develop"], audit=True)
         return log
+
+    def test_routine_role_check_has_no_anonymous_probe(self):
+        log = []
+        with patch.object(gh, "app_jwt", return_value="mock-jwt"):
+            gh.verify_role(API("develop", log), CFG, "develop", KEYS["develop"], audit=False)
+        self.assertTrue(log)
+        self.assertTrue(all(call[3] is not None for call in log))
+        self.assertNotIn("/apps/develop", [call[2] for call in log if call[3] is None])
 
     def test_exact_requests_from_app_to_private_single_repo(self):
         self.assertEqual(self.verify(), [
@@ -322,6 +330,35 @@ class APITests(unittest.TestCase):
                 conn.request.assert_called_once()
                 response.read.assert_not_called()
 
+    def test_rate_limit_preserves_class_deadline_and_5xx_stays_temporary(self):
+        with patch.object(gh.time, "time", return_value=1000):
+            cases = [
+                (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700"},
+                 gh.RateLimited, 1700),
+                (429, {"Retry-After": "120"}, gh.RateLimited, 1120),
+                (429, {"Retry-After": "Thu, 01 Jan 1970 00:30:00 GMT"}, gh.RateLimited, 1800),
+                (403, {"Retry-After": "120", "X-RateLimit-Remaining": "0",
+                       "X-RateLimit-Reset": "2000"}, gh.RateLimited, 2000),
+                (403, {"X-RateLimit-Remaining": "5"}, gh.Failure, None),
+                (403, {"X-RateLimit-Remaining": "5", "Retry-After": "30"}, gh.RateLimited, 1030),
+                (500, {}, gh.TemporaryFailure, 0),
+                (503, {"Retry-After": "60"}, gh.TemporaryFailure, 1060),
+            ]
+            for status, headers, expected, deadline in cases:
+                with self.subTest(status=status, headers=headers), \
+                        patch.object(gh.http.client, "HTTPSConnection") as factory:
+                    response = factory.return_value.getresponse.return_value
+                    response.status = status
+                    response.getheader.side_effect = headers.get
+                    with self.assertRaises(gh.Failure) as raised:
+                        github = object.__new__(gh.GitHub)
+                        github.tls = object()
+                        github.call("Проверка", "GET", "/apps/develop", None, expected=404)
+                    self.assertIs(type(raised.exception), expected)
+                    self.assertEqual(getattr(raised.exception, "until", None), deadline)
+                    if expected is not gh.RateLimited:
+                        self.assertNotIsInstance(raised.exception, gh.RateLimited)
+
     def test_duplicate_api_keys_rejected_without_response_dump(self):
         github = object.__new__(gh.GitHub)
         github.tls = object()
@@ -392,7 +429,7 @@ class AgentRoutingTests(unittest.TestCase):
                 self.keys.events.clear()
                 self.verify.assert_called_once_with(
                     self.github.return_value, CFG, "develop", KEYS["develop"], target=self.record,
-                    merge=False, workflows=False, review=False, check_public_access=False,
+                    merge=False, workflows=False, review=False, audit=False, facts={},
                 )
                 self.verify.reset_mock()
                 self.assertIs(api._client, self.github.return_value)
@@ -548,7 +585,8 @@ class WorkflowTests(unittest.TestCase):
             source = Path(gh.__file__).parent
             for name in ("agent-cli.sh", "python-cli.sh", "agent-cli.py", "agent_workflows.py",
                          "gh_runtime.py", "gh_api.py", "gh_approvers.py",
-                         "gh_issues.py", "gh_pr.py", "gh_history.py", "local_config.py", "http_transport.py"):
+                         "gh_audit.py", "gh_issues.py", "gh_pr.py", "gh_history.py",
+                         "local_config.py", "http_transport.py"):
                 (scripts / name).write_bytes((source / name).read_bytes())
 
             def invoke(command, *args):
@@ -715,7 +753,7 @@ class WorkflowTests(unittest.TestCase):
             reviewer[key]["permissions"] = publish
         self.assertEqual(self.enroll(), gh.status())
         self.assertEqual([path for _, _, path, auth, _, _ in self.apps.log if auth is None],
-                         ["/apps/develop", "/apps/code-review"] * 2)
+                         ["/apps/develop", "/apps/code-review"])
         self.assertEqual([payload["permissions"] for role, method, *_, payload in self.apps.log
                           if role == "code-review" and method == "POST"], [base, base])
         reviewer["/app/installations/112/access_tokens"]["permissions"] = publish
@@ -803,6 +841,218 @@ class WorkflowTests(unittest.TestCase):
                 self.invoke("queue")
             self.assertNotIn(TOKEN, str(error.exception))
 
+    def audit_path(self):
+        return Path(".local/config/github-audit/manifest.json")
+
+    def quota_path(self):
+        return Path(".local/config/github-quota/manifest.json")
+
+    def current_binding(self):
+        cfg = gh.current()
+        return cfg, gh.binding(cfg)
+
+    def test_audit_confirmation_and_routine_status_without_anonymous_probe(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            record = self.enroll()
+        path = self.audit_path()
+        data = json.loads(path.read_text())
+        self.assertEqual(data["state"], "confirmed")
+        self.assertEqual(data["checked_at"], start)
+        self.assertEqual(data["refresh_at"], start + 43200)
+        self.assertEqual(data["expires_at"], start + 86400)
+        self.assertEqual(set(data["apps"]), set(gh.ROLES))
+        self.assertNotIn(TOKEN, path.read_text())
+        self.assertNotIn("synthetic", path.read_text())
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 100):
+            self.assertEqual(gh.status(), record)
+        self.assertTrue(self.apps.log)
+        self.assertTrue(all(call[3] is not None for call in self.apps.log))
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 101):
+            self.assertEqual(gh.audit_apps(), record)
+        self.assertEqual([call[2] for call in self.apps.log if call[3] is None],
+                         ["/apps/develop", "/apps/code-review"])
+        self.assertEqual(json.loads(path.read_text())["checked_at"], start + 101)
+
+    def test_refresh_uses_existing_automation_and_temporary_failure_keeps_confirmation(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        cfg, record = self.current_binding()
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 43200 - 1):
+            gh.ensure_audit_refresh(cfg, record)
+        self.assertFalse(self.apps.log)
+        until = start + 43200 + 1800
+        original = self.apps.call
+
+        def fail_second_role(step, method, path, credential, **kwargs):
+            if path == "/apps/code-review" and credential is None:
+                raise gh.RateLimited("лимит", until)
+            return original(step, method, path, credential, **kwargs)
+
+        with patch.object(self.apps, "call", side_effect=fail_second_role):
+            with patch.object(gh.time, "time", return_value=start + 43200):
+                gh.ensure_audit_refresh(cfg, record)
+            self.assertEqual(json.loads(self.audit_path().read_text())["checked_at"], start)
+            self.assertEqual(self.quota_path().exists(), True)
+            self.apps.log.clear()
+            with patch.object(gh.time, "time", return_value=start + 43200 + 100):
+                self.assertEqual(gh.status(), record)
+            self.assertTrue(self.apps.log)
+            self.assertTrue(all(call[3] is not None for call in self.apps.log))
+            self.apps.log.clear()
+            with patch.object(gh.time, "time", return_value=start + 43200 + 101):
+                with self.assertRaises(gh.RateLimited) as error:
+                    gh.audit_apps()
+            self.assertEqual(error.exception.until, until)
+            self.assertEqual(error.exception.role, "code-review")
+            self.assertIn("code-review", str(error.exception))
+            self.assertIn("UTC", str(error.exception))
+            self.assertFalse(self.apps.log)
+        with patch.object(gh.time, "time", return_value=until):
+            gh.audit_apps()
+        self.assertEqual(json.loads(self.audit_path().read_text())["checked_at"], until)
+        self.assertFalse(json.loads(self.quota_path().read_text())["scopes"])
+
+    def test_role_error_type_deadline_and_restart_before_deadline(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        original = self.apps.call
+        for index, role in enumerate(("code-review", "develop"), 1):
+            until = start + 10000 * index
+            now = until - 5000
+
+            def fail(step, method, path, credential, role=role, until=until, **kwargs):
+                if path == f"/apps/{role}" and credential is None:
+                    raise gh.RateLimited("лимит", until)
+                return original(step, method, path, credential, **kwargs)
+
+            self.apps.log.clear()
+            with patch.object(self.apps, "call", side_effect=fail), \
+                    patch.object(gh.time, "time", return_value=now):
+                with self.assertRaises(gh.RateLimited) as error:
+                    gh.audit_apps()
+            self.assertEqual(error.exception.until, until)
+            self.assertEqual(error.exception.role, role)
+            self.assertTrue(str(error.exception).startswith(role + ": "))
+            self.apps.log.clear()
+            with patch.object(gh.time, "time", return_value=now + 1):
+                with self.assertRaises(gh.RateLimited) as repeated:
+                    gh.audit_apps()
+            self.assertEqual(repeated.exception.until, until)
+            self.assertEqual(repeated.exception.role, role)
+            self.assertIn("UTC", str(repeated.exception))
+            self.assertFalse(self.apps.log)
+
+    def test_audit_expiry_clock_rollback_and_write_gating(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        cfg, record = self.current_binding()
+        with patch.object(gh.time, "time", return_value=start + 86400):
+            with self.assertRaisesRegex(gh.Failure, "истёк"):
+                gh.status()
+        self.assertEqual(json.loads(self.audit_path().read_text())["observed_at"], start + 86400)
+        with patch.object(gh.time, "time", return_value=start + 3600):
+            with self.assertRaisesRegex(gh.Failure, "откатились"):
+                gh.status()
+            with self.assertRaisesRegex(gh.Failure, "откатились"):
+                gh.ensure_audit_refresh(cfg, record)
+        handler = Mock()
+        handler.run.return_value = {"ok": True}
+        with patch.object(gh.time, "time", return_value=start + 86401):
+            with patch.dict(sys.modules, gh_issues=handler):
+                with self.assertRaisesRegex(gh.Failure, "истёк"):
+                    self.invoke("assign", b'{"n":1}')
+                handler.run.assert_not_called()
+                self.assertEqual(self.invoke("queue"), {"ok": True})
+            gh.audit_apps()
+        self.assertEqual(json.loads(self.audit_path().read_text())["checked_at"], start + 86401)
+        with patch.object(gh.time, "time", return_value=start + 86402):
+            self.assertEqual(gh.status(), record)
+
+    def test_audit_success_with_zero_remaining_defers_next_audit(self):
+        start = 1_800_000_000
+        reset = start + 900
+        original = self.apps.call
+
+        def remaining_zero(step, method, path, credential, **kwargs):
+            result = original(step, method, path, credential, **kwargs)
+            if credential is None:
+                self.apps.last_meta = {"remaining": 0, "reset": reset}
+            return result
+
+        with patch.object(self.apps, "call", side_effect=remaining_zero), \
+                patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        cfg, record = self.current_binding()
+        self.assertEqual(json.loads(self.quota_path().read_text())["scopes"]
+                         ["anonymous:api.github.com"]["until"], reset)
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 100):
+            self.assertEqual(gh.status(), record)
+        self.assertTrue(self.apps.log)
+        self.assertTrue(all(call[3] is not None for call in self.apps.log))
+        self.apps.log.clear()
+        with patch.object(gh.time, "time", return_value=start + 101):
+            with self.assertRaises(gh.RateLimited) as error:
+                gh.audit_apps()
+        self.assertEqual(error.exception.until, reset)
+        self.assertFalse(self.apps.log)
+        with patch.object(gh.time, "time", return_value=reset):
+            gh.audit_apps()
+        self.assertFalse(json.loads(self.quota_path().read_text())["scopes"])
+
+    def test_audit_tamper_binding_change_and_privacy_violation(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        path = self.audit_path()
+        original = path.read_text()
+        data = json.loads(original)
+        data["apps"]["develop"]["installation_id"] = 999
+        path.write_text(json.dumps(data))
+        handler = Mock()
+        handler.run.return_value = {"ok": True}
+        with patch.object(gh.time, "time", return_value=start + 10):
+            with self.assertRaises(gh.Failure):
+                gh.status()
+            with patch.dict(sys.modules, gh_issues=handler):
+                with self.assertRaises(gh.Failure):
+                    self.invoke("assign", b'{"n":1}')
+                handler.run.assert_not_called()
+                self.assertEqual(self.invoke("queue"), {"ok": True})
+        path.write_text(original)
+        manifest = json.loads(MANIFEST.read_text())
+        changed = json.loads(json.dumps(manifest))
+        changed["context"]["workflow"]["visibility"] = "public"
+        MANIFEST.write_text(json.dumps(changed))
+        with patch.object(gh.time, "time", return_value=start + 11):
+            with self.assertRaisesRegex(gh.Failure, "Привязка"):
+                gh.status()
+        MANIFEST.write_text(json.dumps(manifest))
+        self.apps.apps["develop"].responses["/app"]["public"] = True
+        with patch.object(gh.time, "time", return_value=start + 12):
+            with self.assertRaises(gh.PrivacyViolation):
+                gh.status()
+        self.assertEqual(json.loads(path.read_text())["state"], "invalidated")
+        self.apps.apps["develop"].responses["/app"].pop("public")
+        with patch.object(gh.time, "time", return_value=start + 13):
+            with self.assertRaisesRegex(gh.Failure, "отменено"):
+                gh.status()
+            gh.audit_apps()
+            self.assertEqual(json.loads(path.read_text())["state"], "confirmed")
+            failure = gh.Failure("неожиданный HTTP 200")
+            failure.status = 200
+            self.apps.apps["develop"].responses["/apps/develop"] = failure
+            with self.assertRaises(gh.PrivacyViolation):
+                gh.audit_apps()
+        self.assertEqual(json.loads(path.read_text())["state"], "invalidated")
+
 
 class StorageTests(unittest.TestCase):
     def test_both_connect_modes_and_status_verify_the_same_binding(self):
@@ -828,8 +1078,9 @@ class StorageTests(unittest.TestCase):
                 gh.status()
                 self.assertEqual(MANIFEST.stat().st_mtime_ns, before.st_mtime_ns)
                 self.assertEqual(keychain.events, [("query", label(role)) for role in gh.ROLES])
-                self.assertEqual(len(api.log), 24)
-                self.assertEqual(api.log[:12], api.log[12:])
+                self.assertEqual(len(api.log), 22)
+                self.assertEqual(sum(1 for call in api.log[:12] if call[3] is None), 2)
+                self.assertEqual(sum(1 for call in api.log[12:] if call[3] is None), 0)
 
     def run_setup(self, keychain, validator=None, rename=None):
         with (
@@ -951,7 +1202,7 @@ class StorageTests(unittest.TestCase):
         with checkout():
             keychain = FakeKeychain({label("develop"): KEYS["develop"]})
 
-            def validate(api, cfg, keys):
+            def validate(api, cfg, keys, **kwargs):
                 self.assertEqual(cfg, CFG)
                 self.assertEqual(keys, KEYS)
                 self.assertFalse(any(event[0] == "create" for event in keychain.events))
@@ -977,11 +1228,11 @@ class StorageTests(unittest.TestCase):
             keychain = FakeKeychain()
             log = []
 
-            def second_role_fails(api, cfg, keys):
+            def second_role_fails(api, cfg, keys, **kwargs):
                 with patch.object(gh, "app_jwt", return_value="mock-jwt"):
-                    gh.verify_role(API("develop", log), cfg, "develop", keys["develop"])
+                    gh.verify_role(API("develop", log), cfg, "develop", keys["develop"], audit=True)
                     gh.verify_role(API("code-review", log, {"/app": {"id": 13}}),
-                                   cfg, "code-review", keys["code-review"])
+                                   cfg, "code-review", keys["code-review"], audit=True)
 
             with self.assertRaises(gh.Failure):
                 self.run_setup(keychain, second_role_fails)
@@ -1055,7 +1306,7 @@ class StorageTests(unittest.TestCase):
             with self.subTest(same=competing == KEYS["develop"]), checkout():
                 keychain = FakeKeychain()
 
-                def validate(*args):
+                def validate(*args, **kwargs):
                     keychain.entries[label("develop")] = competing
 
                 if competing == KEYS["develop"]:
@@ -1074,7 +1325,7 @@ class StorageTests(unittest.TestCase):
             path = self.put(OLD)
             keychain = FakeKeychain()
 
-            def validate(*args):
+            def validate(*args, **kwargs):
                 path.write_bytes(b"independent change")
 
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(gh.Failure):
@@ -1224,10 +1475,13 @@ class SetupInputTests(unittest.TestCase):
             patch.object(gh, "install_keys") as install,
             contextlib.redirect_stderr(io.StringIO()) as output,
         ):
-            verify.side_effect = lambda *_: install.assert_not_called()
+            verify.side_effect = lambda *args, **kwargs: install.assert_not_called()
             gh.connect_apps()
         tty.assert_not_called()
-        verify.assert_called_once_with("api", CFG, KEYS)
+        self.assertEqual(verify.call_args.args, ("api", CFG, KEYS))
+        self.assertEqual(verify.call_args.kwargs["audit"], True)
+        self.assertEqual(verify.call_args.kwargs["persist"], False)
+        self.assertIsInstance(verify.call_args.kwargs["now"], int)
         stage.assert_called_once_with(CFG, None, "lock")
         install.assert_called_once()
         self.assertEqual([call.args for call in keys.call_args_list], [

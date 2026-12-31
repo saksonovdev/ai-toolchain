@@ -56,6 +56,11 @@ tasks:
     cmds:
       - sh hack/scripts/gh-cli.sh status
 
+  apps:audit:
+    desc: Выполнить явный полный аудит приватности обеих Apps
+    cmds:
+      - sh hack/scripts/gh-cli.sh audit
+
   approvers:configure:
     desc: Прочитать или заменить список участников, которые могут разрешить разработку
     interactive: true
