@@ -333,8 +333,9 @@ def human_input(api, view):
              if (item.get("user") or item.get("actor") or {}).get("id") not in bots]]
 
 
-def runs(api, head):
-    path = f"/repos/{api.repo}/commits/{head}/check-runs?filter=latest&per_page=100"
+def runs(api, head, *, all_attempts=False):
+    scope = "all" if all_attempts else "latest"
+    path = f"/repos/{api.repo}/commits/{head}/check-runs?filter={scope}&per_page=100"
     result = gh_runtime.GitHub().call("Проверки PR", "GET", path, None)
     items = gh_pr.complete(result["check_runs"], result["total_count"])
     require(all(r["head_sha"] == head for r in items), UNKNOWN)
@@ -640,12 +641,23 @@ def check_effects(api, ops, view, base, journal):
     require((pr and pr["number"]) == ops.pull_number(), UNKNOWN)
     if pr:
         row = journal.latest(pr["number"])
-        require(row and row["status"] in ("success", "failure", "rejected", "stale")
-                or not row and not ops.last("review") and not any(
-                    gh_pr.bot(api, r["user"], "code-review") for r in view["pulls"][0]["reviews"]), UNKNOWN)
+        request = ops.last("request-review")
+        reviews = view["pulls"][0]["reviews"]
+        if not row:
+            require(not ops.last("review") and not any(
+                gh_pr.bot(api, r["user"], "code-review") for r in reviews), UNKNOWN)
+        elif row["status"] == "prepared":
+            # Пауза могла прервать before_write до регистрации намерения.
+            # Более поздний запуск с тем же именем может скрыть предыдущий.
+            require(row["head"] == remote and request and request["sha"] == remote
+                    and request["base_sha"] == row["base"]
+                    and not any(gh_review.marker(row) in (r["body"] or "") for r in reviews)
+                    and not any(run["external_id"] == gh_review.external_id(api, row)
+                                for run in runs(api, remote, all_attempts=True)), UNKNOWN)
+        else:
+            require(row["status"] in ("success", "failure", "rejected", "stale"), UNKNOWN)
         if row and "review_id" in row:
             gh_review.reread(api, row, allow_dismissed=True)
-        request = ops.last("request-review")
         if request and not (row and "review_id" in row):
             require(labeled(api, view["pulls"][0], "code-review") or gh_pr.requested(
                 api, pr["node_id"], {"sha": remote, "base_sha": pr["base"]["sha"]}), UNKNOWN)
@@ -736,7 +748,12 @@ def restore(api, lane, cfg, base, oc):
         require(not current and not cfg.get("approvers"), STALE)
         for row in rows:
             attempt = row["attempt"]
-            view = gh_issues.run(api, "issue", {"issue": attempt["issue"]})
+            view = gh_issues.run(api, "issue", {"issue": attempt["issue"], "allow_closed": True})
+            issue = view["issue"]
+            require(view["repo_id"] == attempt["repo_id"] and issue["number"] == attempt["issue"]
+                    and issue["id"] == attempt["issue_id"], STALE)
+            if issue["state"] == "closed":
+                continue
             status = view["admission"]
             if status["paused"] or not status["fresh"] or not status["fresh_resume"]:
                 continue
