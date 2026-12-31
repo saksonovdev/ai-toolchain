@@ -14,6 +14,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hack/scripts"))
 import agent_workflows as flow
+import gh_audit
 import gh_runtime as gh
 import recovery
 import reconciliation
@@ -99,14 +100,34 @@ def binding():
     return cfg, record
 
 
-def api(cfg, record):
+def api(cfg, record, *, require_audit=False):
+    facts = {}
     with gh.Keychain() as kc:
         client = gh.GitHub()
         key = kc.query(cfg["apps"]["develop"]["credentials"]["macos_keychain"]["service"])
-        token = gh.verify_role(client, cfg, "develop", key, target=record,
-                               check_public_access=False)[3]
+        try:
+            token = gh.verify_role(client, cfg, "develop", key, target=record,
+                                   audit=False, facts=facts)[3]
+        except gh.Failure as exc:
+            if isinstance(exc, gh.PrivacyViolation):
+                gh_audit.invalidate()
+            raise
     require(binding() == (cfg, record))
-    return gh.API(record, client, token, approvers=cfg.get("approvers", []))
+    if require_audit:
+        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        gh_audit.require_role_facts(confirmation, "develop", facts)
+    else:
+        try:
+            confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+            gh_audit.require_role_facts(confirmation, "develop", facts)
+        except Failure:
+            pass
+
+    def write_guard():
+        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        gh_audit.require_role_facts(confirmation, "develop", facts)
+
+    return gh.API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard)
 
 
 def oc_page(method, path, body=None):
@@ -640,6 +661,7 @@ def main(command, lane=flow.PRIMARY):
         return configure(command, None, sha)
     if command == "tick":
         print("Timer: начало такта Scheduler.", file=sys.stderr)
+        gh.ensure_audit_refresh(cfg, record)
         return tick_queues(cfg, record, sha)
     if command == "run" and os.environ.get("RETRY"):
         expected = os.environ["RETRY"]
@@ -657,7 +679,7 @@ def main(command, lane=flow.PRIMARY):
 
 
 def online(command, cfg, record, sha, lane=flow.PRIMARY):
-    client = api(cfg, record)
+    client = api(cfg, record, require_audit=command in ("run", "tick", "retry"))
     if command == "checkout":
         require(flow.protected_main(client) == sha)
         return {"sha": sha, "repo_id": REPO_ID, "status": "clean"}

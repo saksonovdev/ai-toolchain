@@ -1,6 +1,7 @@
 """Настройка в чистом Git без доступа к GitHub, OpenCode и Keychain."""
 
 from contextlib import ExitStack
+import io
 import os
 import json
 from pathlib import Path
@@ -596,3 +597,13 @@ urllib.request.urlopen = fake
                                               env={"PATH": os.environ["PATH"], "HOME": d},
                                               stderr=subprocess.DEVNULL)
                 self.assertEqual(out.strip(), "workspace.py " + command)
+
+    def test_tick_refreshes_audit_in_existing_automation(self):
+        with patch.object(ws, "local_main", return_value="abc"), \
+                patch.object(ws, "binding", return_value=({}, {})), \
+                patch.object(ws.gh, "ensure_audit_refresh") as refresh, \
+                patch.object(ws, "tick_queues", return_value={"status": "empty"}) as queues, \
+                patch.object(os, "umask"), patch.object(sys, "stderr", io.StringIO()):
+            self.assertEqual(ws.main("tick"), {"status": "empty"})
+        refresh.assert_called_once_with({}, {})
+        queues.assert_called_once_with({}, {}, "abc")

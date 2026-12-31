@@ -27,8 +27,9 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_config import Failure, Store, git
 from http_transport import connection
-from gh_api import API, Forbidden, RateLimited, Rejected, TemporaryFailure
+from gh_api import API, Forbidden, PrivacyViolation, RateLimited, Rejected, TemporaryFailure
 import gh_approvers
+import gh_audit
 
 
 ACCOUNT = b"github-app-private-key"
@@ -497,7 +498,7 @@ def retry_deadline(response):
     return deadline
 
 
-def rate_limit_hint(response):
+def rate_limit_hint(response, deadline=0):
     if response.status not in (403, 429):
         return ""
     retry = response.getheader("Retry-After")
@@ -507,15 +508,27 @@ def rate_limit_hint(response):
         return ""
     hint = " Достигнут лимит запросов GitHub."
     if has_delay:
-        return f"{hint} Подождите {int(retry)} с."
-    reset = response.getheader("X-RateLimit-Reset")
-    if exhausted and isinstance(reset, str) and re.fullmatch(r"[0-9]{1,10}", reset):
+        hint += f" Подождите {int(retry)} с."
+    if deadline:
         try:
-            stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(int(reset)))
+            stamp = gh_audit.utc(deadline)
         except (OverflowError, OSError, ValueError):
             return hint
         return f"{hint} Сброс: {stamp}."
     return hint
+
+
+def with_role(exc, role):
+    message = f"{role}: {exc}"
+    if isinstance(exc, TemporaryFailure):
+        error = type(exc)(message, exc.until)
+    else:
+        error = type(exc)(message)
+    error.role = role
+    status = getattr(exc, "status", None)
+    if status is not None:
+        error.status = status
+    return error
 
 
 def temporary_network_error(exc):
@@ -549,26 +562,45 @@ class GitHub:
             body = json.dumps(payload, allow_nan=False).encode("ascii")
             headers["Content-Type"] = "application/json"
         # http.client не перенаправляет запросы и не читает настройки gh.
+        self.last_meta = None
         try:
             with connection("api.github.com", context=self.tls) as conn:
                 conn.request(method, path, body=body, headers=headers)
                 response = conn.getresponse()
+                remaining = response.getheader("X-RateLimit-Remaining")
+                reset = response.getheader("X-RateLimit-Reset")
+                self.last_meta = {
+                    "status": response.status,
+                    "remaining": (int(remaining) if isinstance(remaining, str)
+                                  and re.fullmatch(r"[0-9]{1,10}", remaining) else None),
+                    "reset": (int(reset) if isinstance(reset, str)
+                              and re.fullmatch(r"[0-9]{1,10}", reset) else None),
+                }
                 if response.status != expected:
                     message = f"{step}: неожиданный HTTP {response.status} от GitHub."
-                    hint = rate_limit_hint(response)
+                    deadline = retry_deadline(response)
+                    hint = rate_limit_hint(response, deadline)
                     if hint:
-                        raise RateLimited(message + hint, retry_deadline(response))
+                        failure = RateLimited(message + hint, deadline)
+                        failure.status = response.status
+                        raise failure
                     if 500 <= response.status < 600:
-                        raise TemporaryFailure(message, retry_deadline(response))
+                        failure = TemporaryFailure(message, deadline)
+                        failure.status = response.status
+                        raise failure
                     if (method == "POST" and response.status == 403
                             and (path.endswith("/assignees") or path == "/graphql")):
                         reason = strict_json(response.read(4097))
                         if (isinstance(reason, dict) and reason.get("message") in
                                 ("Forbidden", "Resource not accessible by integration")
                                 and "errors" not in reason):
-                            raise Forbidden(message)
+                            failure = Forbidden(message)
+                            failure.status = response.status
+                            raise failure
                     error = Rejected if method == "POST" and response.status == 422 else Failure
-                    raise error(message)
+                    failure = error(message)
+                    failure.status = response.status
+                    raise failure
                 if expected == 404:
                     return None
                 links = [value for key, value in response.getheaders() if key.lower() == "link"]
@@ -656,18 +688,18 @@ def check_origin(cfg):
 
 def reject_public_app(app):
     if "public" in app and app["public"] is not False:
-        raise Failure("Приложение не подтверждено как приватное.")
+        raise PrivacyViolation("Приложение не подтверждено как приватное.")
 
 
 def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=False, review=False,
-                check_public_access=True):
+                audit=False, facts=None):
     app_id = int(cfg["apps"][role]["app_id"])
     rights = ROLES[role]
     jwt = app_jwt(app_id, pem)
     app = api.call("Приложение", "GET", "/app", jwt)
     slug = app.get("slug")
     if not positive_id(app.get("id")) or app["id"] != app_id:
-        raise Failure("GitHub вернул приложение с другим App ID.")
+        raise PrivacyViolation("GitHub вернул приложение с другим App ID.")
     granted = app.get("permissions")
     optional = {**MERGE_READ, **WORKFLOWS_WRITE} if role == "develop" else REVIEW_WRITE
     if (not isinstance(granted, dict) or not rights.items() <= granted.items()
@@ -703,15 +735,28 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
         or installation.get("repository_selection") != "selected"
         or "suspended_at" not in installation or installation["suspended_at"] is not None
     ):
-        raise Failure("GitHub не подтвердил активную установку приложения для выбранных репозиториев.")
+        raise PrivacyViolation("GitHub не подтвердил активную установку приложения для выбранных репозиториев.")
     if installation.get("permissions") != granted:
         raise Failure("Права установки не совпадают с правами роли.")
 
     # GET /app не обещает поле public. Публичный App доступен по slug без авторизации;
     # 404 принимаем только после успешной проверки того же slug с токеном установки.
     app_path = f"/apps/{slug}"
-    if check_public_access:
-        api.call("Публичная доступность приложения", "GET", app_path, None, expected=404)
+    if audit:
+        try:
+            api.call("Публичная доступность приложения", "GET", app_path, None, expected=404)
+        except TemporaryFailure:
+            raise
+        except Failure as exc:
+            if getattr(exc, "status", None) == 200:
+                raise PrivacyViolation("Приложение доступно по адресу без авторизации.") from None
+            raise
+        meta = getattr(api, "last_meta", None)
+        if facts is not None and isinstance(meta, dict):
+            facts["privacy_meta"] = {
+                "remaining": meta.get("remaining") if type(meta.get("remaining")) is int else None,
+                "reset": meta.get("reset") if type(meta.get("reset")) is int else None,
+            }
     scope_request = {"repository_ids": [target["repo_id"]]} if target else {"repositories": [repository["name"]]}
     minted = api.call(
         "Токен установки", "POST", f"/app/installations/{installation_id}/access_tokens", jwt,
@@ -725,7 +770,7 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
     private_app = api.call("Видимость приложения для установки", "GET", app_path, token)
     reject_public_app(private_app)
     if not positive_id(private_app.get("id")) or private_app["id"] != app_id:
-        raise Failure("Не удалось подтвердить видимость приложения для установки.")
+        raise PrivacyViolation("Не удалось подтвердить видимость приложения для установки.")
     scope = api.call("Область токена", "GET", "/installation/repositories?per_page=2", token)
     repos = scope.get("repositories")
     count = scope.get("total_count")
@@ -742,7 +787,15 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
         or entry.get("visibility", None if target else "private") != visibility
     ):
         raise Failure("Проверьте имя и видимость репозитория для токена установки.")
+    base_permissions = {key: granted[key] for key in ROLES[role]}
     if not target:
+        if facts is not None:
+            facts.update({
+                "app_id": str(app_id), "slug": slug, "installation_id": installation_id,
+                "repository_selection": installation.get("repository_selection"),
+                "permissions": base_permissions, "repository_id": entry["id"],
+                "owner_id": None, "bot": None,
+            })
         return entry["id"], None, None, None
 
     owner = entry.get("owner")
@@ -758,28 +811,109 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
         raise Failure("Не удалось подтвердить бота. Проверьте GitHub App.")
     identity = {"id": bot["id"], "login": bot["login"]}
     if "bots" in target and target["bots"][role] != identity:
-        raise Failure("Бот изменился. Повторите gh:apps:connect с подтверждением.")
+        raise PrivacyViolation("Бот изменился. Повторите gh:apps:connect с подтверждением.")
+    if facts is not None:
+        facts.update({
+            "app_id": str(app_id), "slug": slug, "installation_id": installation_id,
+            "repository_selection": installation.get("repository_selection"),
+            "permissions": base_permissions, "repository_id": entry["id"],
+            "owner_id": owner["id"], "bot": dict(identity),
+        })
     return entry["id"], owner["id"], identity, token
 
 
-def verify_both(api, cfg, keys, *, enrollment=None):
+def audit_success_deadline(facts, now):
+    deadline = 0
+    for role in ROLES:
+        meta = facts.get(role, {}).get("privacy_meta")
+        if (isinstance(meta, dict) and meta.get("remaining") == 0
+                and type(meta.get("reset")) is int and meta["reset"] > now):
+            deadline = max(deadline, meta["reset"])
+    return deadline
+
+
+def note_audit_success(facts, now):
+    deadline = audit_success_deadline(facts, now)
+    if deadline > now:
+        gh_audit.record_restriction(deadline, role=None, reason="remaining-zero", now=now)
+    else:
+        gh_audit.clear_restriction(now=now)
+
+
+def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, now=None):
+    now = int(time.time()) if now is None else int(now)
     repository_id = None
     target = enrollment or binding(cfg)
     bots = {}
-    for role in ROLES:
-        try:
-            verified_id, owner_id, bot, _ = verify_role(api, cfg, role, keys[role], target=target)
+    if not audit:
+        confirmation = None
+        if target is not None:
+            confirmation = gh_audit.require_confirmation(cfg, target, now=now)
+        all_facts = {}
+        for role in ROLES:
+            role_facts = {}
+            try:
+                verified_id, owner_id, bot, _ = verify_role(
+                    api, cfg, role, keys[role], target=target, audit=False, facts=role_facts)
+            except Failure as exc:
+                if isinstance(exc, PrivacyViolation):
+                    gh_audit.invalidate(now=now)
+                raise with_role(exc, role) from None
+            if enrollment:
+                enrollment["owner_id"] = owner_id
+                bots[role] = bot
+            if confirmation is not None:
+                gh_audit.require_role_facts(confirmation, role, role_facts)
+            if repository_id is not None and repository_id != verified_id:
+                raise Failure(f"{role}: GitHub вернул другой идентификатор репозитория.")
+            repository_id = verified_id
+            all_facts[role] = role_facts
+        if enrollment:
+            cfg["context"] = {**cfg.get("context", {}), "workflow": {**enrollment, "bots": bots}}
+            binding(cfg)
+            if persist:
+                gh_audit.confirm(cfg, binding(cfg), all_facts, now=now)
+            note_audit_success(all_facts, now)
+        return all_facts
+
+    gh_audit.require_unrestricted(now=now)
+    all_facts = {}
+    try:
+        for role in ROLES:
+            role_facts = {}
+            try:
+                verified_id, owner_id, bot, _ = verify_role(
+                    api, cfg, role, keys[role], target=target, audit=True, facts=role_facts)
+            except Failure as exc:
+                raise with_role(exc, role) from None
             if enrollment:
                 enrollment["owner_id"] = owner_id
                 bots[role] = bot
             if repository_id is not None and repository_id != verified_id:
-                raise Failure("GitHub вернул другой идентификатор репозитория.")
+                raise Failure(f"{role}: GitHub вернул другой идентификатор репозитория.")
             repository_id = verified_id
-        except Failure as exc:
-            raise Failure(f"{role}: {exc}") from None
+            all_facts[role] = role_facts
+    except PrivacyViolation:
+        if target is not None:
+            gh_audit.invalidate(now=now)
+        raise
+    except TemporaryFailure as exc:
+        deadline = exc.until if exc.until > now else 0
+        if isinstance(exc, RateLimited) and deadline <= now:
+            deadline = now + 60
+            exc.until = deadline
+        if deadline > now:
+            reason = "temporary" if type(exc) is TemporaryFailure else "rate-limited"
+            gh_audit.record_restriction(deadline, role=exc.role, reason=reason, now=now)
+        raise
     if enrollment:
         cfg["context"] = {**cfg.get("context", {}), "workflow": {**enrollment, "bots": bots}}
         binding(cfg)
+        target = binding(cfg)
+    note_audit_success(all_facts, now)
+    if target is not None and persist:
+        gh_audit.confirm(cfg, target, all_facts, now=now)
+    return all_facts
 
 
 def get_keys(keychain, cfg):
@@ -858,11 +992,13 @@ def connect_apps():
         with Keychain() as keychain:
             existing = get_keys(keychain, cfg)
             compare_keys(keys, existing)
+            now = int(time.time())
             if enrollment:
-                verify_both(GitHub(), cfg, keys, enrollment=enrollment)
+                facts = verify_both(GitHub(), cfg, keys, enrollment=enrollment,
+                                    audit=True, persist=False, now=now)
                 check_origin(cfg)
             else:
-                verify_both(GitHub(), cfg, keys)
+                facts = verify_both(GitHub(), cfg, keys, audit=True, persist=False, now=now)
             if (old and "approvers" in old and old["workstation"] == cfg["workstation"]
                     and binding(old) == binding(cfg)):
                 cfg["approvers"] = old["approvers"]
@@ -870,9 +1006,15 @@ def connect_apps():
                 compare_keys(keys, get_keys(keychain, cfg), require_present=True)
                 if snapshot(store)[0] != cfg:
                     raise Failure("Привязка изменилась. Повторите подключение.")
+                target = binding(cfg)
+                if target is not None and isinstance(facts, dict):
+                    gh_audit.confirm(cfg, target, facts, now=now)
                 return
             with store.stage(cfg, previous, lock) as pending:
                 install_keys(keychain, cfg, keys, existing, pending)
+            target = binding(cfg)
+            if target is not None and isinstance(facts, dict):
+                gh_audit.confirm(cfg, target, facts, now=now)
 
 
 def current_snapshot():
@@ -902,6 +1044,40 @@ def status():
     cfg = current()
     verify_current(cfg)
     return binding(cfg)
+
+
+def audit_apps():
+    cfg = current()
+    record = binding(cfg)
+    if not record:
+        raise Failure("Сначала подтвердите ID и видимость репозитория через gh:apps:connect.")
+    with Keychain() as keychain:
+        keys = get_keys(keychain, cfg)
+        for role, pem in keys.items():
+            if pem is None:
+                raise Failure(f"{role}: запись Keychain не найдена.")
+        verify_both(GitHub(), cfg, keys, audit=True, now=int(time.time()))
+    return record
+
+
+def ensure_audit_refresh(cfg, record):
+    now = int(time.time())
+    confirmation = gh_audit.require_confirmation(cfg, record, now=now)
+    if now < confirmation["refresh_at"]:
+        return confirmation
+    with Keychain() as keychain:
+        keys = get_keys(keychain, cfg)
+        for role, pem in keys.items():
+            if pem is None:
+                raise Failure(f"{role}: запись Keychain не найдена.")
+        try:
+            verify_both(GitHub(), cfg, keys, audit=True, now=now)
+        except TemporaryFailure as exc:
+            print("Аудит приватности: обновление отложено до срока ограничения. "
+                  "Прежнее подтверждение действует до исходной границы.", file=sys.stderr)
+            gh_audit.require_confirmation(cfg, record, now=now)
+            return exc
+    return gh_audit.require_confirmation(cfg, record, now=now)
 
 
 def approvers(data):
@@ -963,8 +1139,16 @@ def workflow(command):
     execute(cfg, record, run, command, data, local=command == "commit", workflows=workflows)
 
 
+WRITE_SIDE = {"create-issue", "pause", "resume", "manage-issue", "assign", "commit", "push",
+              "pr", "request-review", "review", "issue-resolve-thread", "merge", "release-publish"}
+
+
 def execute(cfg, record, run, command, data, *, local, workflows=False):
     client = token = None
+    role = None
+    facts = {}
+    if command in WRITE_SIDE:
+        gh_audit.require_confirmation(cfg, record, now=int(time.time()))
     if not local:
         if sys.platform != "darwin":
             raise Failure("Для этих команд нужен macOS Keychain.")
@@ -974,12 +1158,32 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
             if pem is None:
                 raise Failure(f"{role}: запись Keychain не найдена.")
             client = GitHub()
-            _, _, _, token = verify_role(client, cfg, role, pem, target=record,
-                                         merge=command == "merge", workflows=workflows,
-                                         review=command == "review", check_public_access=False)
+            try:
+                _, _, _, token = verify_role(client, cfg, role, pem, target=record,
+                                             merge=command == "merge", workflows=workflows,
+                                             review=command == "review", audit=False, facts=facts)
+            except Failure as exc:
+                if isinstance(exc, PrivacyViolation):
+                    gh_audit.invalidate()
+                raise with_role(exc, role) from None
         if current() != cfg:
             raise Failure("Привязка изменилась. Повторите проверку.")
-    api = API(record, client, token, approvers=cfg.get("approvers", []))
+        if command in WRITE_SIDE:
+            confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+            gh_audit.require_role_facts(confirmation, role, facts)
+        else:
+            try:
+                confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+                gh_audit.require_role_facts(confirmation, role, facts)
+            except Failure:
+                pass
+
+    def write_guard():
+        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        if role is not None and facts:
+            gh_audit.require_role_facts(confirmation, role, facts)
+
+    api = API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard)
     try:
         if command in ("assign", "commit", "push", "pr", "request-review", "review",
                        "issue-resolve-thread", "merge"):
@@ -998,8 +1202,9 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("connect-apps", "status", *WORKFLOW):
-        print("Использование: gh-cli.py {connect-apps|status|" + "|".join(WORKFLOW) + "}", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in ("connect-apps", "status", "audit", *WORKFLOW):
+        print("Использование: gh-cli.py {connect-apps|status|audit|" + "|".join(WORKFLOW) + "}",
+              file=sys.stderr)
         return 2
     return guarded(invoke, argv[0])
 
@@ -1018,6 +1223,10 @@ def invoke(command):
         else:
             print("develop и code-review: доступ к одному приватному репозиторию подтверждён. "
                   "Для новых команд повторите gh:apps:connect с подтверждением ID и видимости.")
+    elif command == "audit":
+        record = audit_apps()
+        print(f"develop и code-review: аудит приватности подтверждён {record['repo']}, "
+              f"ID {record['repo_id']}, {record['visibility']}.")
     else:
         workflow(command)
 
