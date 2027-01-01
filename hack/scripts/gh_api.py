@@ -7,6 +7,7 @@ from local_config import Failure
 
 
 LINK = re.compile(r'<https://api\.github\.com(/[^<>#\s]+)>;\s*rel="(next|prev|first|last)"')
+RATE_TEXT = re.compile(r"rate limit|RATE_LIMITED", re.I)
 INCOMPLETE = "Неполная выдача GitHub. Проверьте страницы и повторите чтение."
 _MISSING = object()
 
@@ -91,7 +92,8 @@ def pagination(link, endpoints, filters, page, last, *, issues=False, cursor_mod
 
 
 class API:
-    def __init__(self, record, client, token, *, approvers=_MISSING, write_guard=None):
+    def __init__(self, record, client, token, *, approvers=_MISSING, write_guard=None,
+                 budget_base=None, budget_role=None):
         from gh_approvers import validate
 
         self.repo = record["repo"]
@@ -104,6 +106,8 @@ class API:
         self.token = token
         self._client = client
         self.write_guard = write_guard
+        self.budget_base = budget_base
+        self.budget_role = budget_role
 
     def _request(self, method, path, payload=None, expected=200, *, page=False):
         endpoint = path.partition("?")[0]
@@ -115,19 +119,56 @@ class API:
             raise Failure("Проверьте роль и путь запроса к выбранному репозиторию.")
         write = method != "GET" and (
             endpoint != "/graphql" or payload["query"].lstrip().startswith("mutation"))
-        if write and self.write_guard:
-            self.write_guard()
-        if write and getattr(self, "before_write", None):
-            self.before_write()
-        return self._client.call("Запрос GitHub", method, path, self.token,
-                                 expected=expected, payload=payload, page=page)
+        budget_method = getattr(type(self._client), "budget_scope", None) if self._client else None
+        budget = getattr(self._client, "budget", None) if callable(budget_method) else None
+        scope = reservation = None
+        if callable(budget_method) and budget is not None:
+            if not self.budget_base:
+                raise Failure("Не указана область бюджета запросов GitHub.")
+            scope = self._client.budget_scope(self.budget_base, path)
+            reservation = self._client.reserve_budget(scope, role=self.budget_role)
+        try:
+            if write and self.write_guard:
+                self.write_guard()
+            if write and getattr(self, "before_write", None):
+                self.before_write()
+            if callable(budget_method) and budget is not None:
+                return self._client.call("Запрос GitHub", method, path, self.token,
+                                         expected=expected, payload=payload, page=page,
+                                         scope=scope, reservation=reservation, role=self.budget_role)
+            return self._client.call("Запрос GitHub", method, path, self.token,
+                                     expected=expected, payload=payload, page=page)
+        except BaseException:
+            if reservation is not None and callable(budget_method):
+                self._client.release_budget(reservation)
+            raise
 
     def get(self, path):
         return self.send("GET", path, None)
 
+    def record_graphql_limit(self):
+        budget_method = getattr(type(self._client), "budget_scope", None) if self._client else None
+        if not callable(budget_method) or not self.budget_base or getattr(self._client, "budget", None) is None:
+            return
+        import time
+
+        scope = self._client.budget_scope(self.budget_base, "/graphql")
+        now = int(time.time())
+        meta = getattr(self._client, "last_meta", None)
+        reset = meta.get("reset") if isinstance(meta, dict) and type(meta.get("reset")) is int else 0
+        self._client.record_budget_restriction(scope, max(reset, now + 60), role=self.budget_role)
+
     def send(self, method, path, payload, expected=200):
         response = self._request(method, path, payload, expected)
         if path.partition("?")[0] == "/graphql":
+            if isinstance(response, dict) and isinstance(payload, dict) and "errors" in response:
+                errors = response["errors"]
+                if (isinstance(errors, list) and any(
+                        isinstance(e, dict) and (
+                            e.get("type") == "RATE_LIMITED"
+                            or RATE_TEXT.search(str(e.get("message", ""))) is not None)
+                        for e in errors)):
+                    self.record_graphql_limit()
             if isinstance(response, dict) and isinstance(payload, dict) and "errors" in response:
                 errors = response["errors"]
                 if (payload.get("query", "").startswith("\nmutation(")

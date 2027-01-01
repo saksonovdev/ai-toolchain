@@ -1,6 +1,7 @@
 """Проверки восстановления без сети и доступа к рабочему журналу."""
 
 import io
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -99,22 +100,88 @@ class RecoveryTests(unittest.TestCase):
 
     def test_external_gate_across_processes(self):
         Path(".git").mkdir()
+        for directory in (Path(".local"), Path(".local/config"), Path(".local/config/github"),
+                          Path(".local/config/github-audit")):
+            directory.mkdir(mode=0o700, exist_ok=True)
+        manifest = Path(".local/config/github/manifest.json")
+        manifest.write_text(json.dumps({
+            "schema_version": 2,
+            "repository": {"owner": "saksonovdev", "name": "ai-toolchain"},
+            "workstation": "test-mac",
+            "apps": {
+                "develop": {"app_id": "11"},
+                "code-review": {"app_id": "12", "credentials": {"macos_keychain": {
+                    "service": "gh/saksonovdev/ai-toolchain/code-review/test-mac/key-01",
+                    "account": "github-app-private-key"}}},
+            },
+            "context": {"workflow": {
+                "repo": "saksonovdev/ai-toolchain", "repo_id": 1483171763,
+                "owner_id": 226251363, "visibility": "public",
+                "app_ids": {"develop": "11", "code-review": "12"},
+            }},
+        }), encoding="utf-8")
+        manifest.chmod(0o600)
+        audit = Path(".local/config/github-audit/manifest.json")
+        audit.write_text(json.dumps({
+            "schema_version": 1, "state": "confirmed",
+            "binding": {"repo_id": 1483171763, "app_ids": {"code-review": "12"}},
+            "apps": {"code-review": {"installation_id": 200}},
+        }), encoding="utf-8")
+        audit.chmod(0o600)
         stub = """
-import io, time, urllib.request, urllib.error
+import io, json, time, subprocess, urllib.request, urllib.error
 time.time = lambda: NOW
-def request(url, timeout):
-    with open("calls", "a") as out:
-        out.write("x")
-    if NOW < 21600:
-        raise urllib.error.HTTPError(url, 503, "", {"Retry-After": "7200"}, None)
-    result = io.BytesIO(b'{"name":"main","protected":true,"commit":{"sha":"abc"}}')
-    result.url = url
-    return result
-urllib.request.urlopen = request
+class Headers:
+    def __init__(self, values):
+        self.values = values
+    def get(self, name):
+        return self.values.get(name)
+class Response:
+    def __init__(self, url, status, body):
+        self.url = url
+        self.status = status
+        self.headers = Headers({})
+        self.payload = json.dumps(body).encode()
+    def read(self, limit=-1):
+        return self.payload
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+def fake_urlopen(request, timeout=None):
+    url = request.full_url if hasattr(request, "full_url") else request
+    if url.endswith("/installation"):
+        return Response(url, 200, {"id": 200, "app_id": 12, "repository_selection": "selected",
+                                   "suspended_at": None,
+                                   "permissions": {"metadata": "read", "contents": "read"},
+                                   "account": {"login": "saksonovdev", "id": 226251363, "type": "User"}})
+    if "/access_tokens" in url:
+        return Response(url, 201, {"token": "ghs_test", "repository_selection": "selected",
+                                   "permissions": {"metadata": "read", "contents": "read"}})
+    if url.endswith("/branches/main"):
+        with open("calls", "a") as out:
+            out.write("x")
+        if NOW < 21600:
+            raise urllib.error.HTTPError(url, 503, "unavailable", {"Retry-After": "7200"}, None)
+        return Response(url, 200, {"name": "main", "protected": True, "commit": {"sha": "abc"}})
+    raise RuntimeError(url)
+urllib.request.urlopen = fake_urlopen
+class Completed:
+    returncode = 0
+    stdout = b"signature"
+def fake_run(*args, **kwargs):
+    return Completed()
+subprocess.run = fake_run
 """
+        source = ws.BRANCH_CHECK.replace(
+            "def read_pem(service):\n",
+            'def read_pem(service):\n'
+            '    return b"-----BEGIN PRIVATE KEY-----\\nFAKE\\n-----END PRIVATE KEY-----\\n"\n\n'
+            'def _unused_read_pem(service):\n', 1)
         messages = b""
         for now in (0, 900, 7200, 14400, 15300, 21600, 22500):
-            cmd = [sys.executable, "-I", "-S", "-c", f"NOW={now}\n" + stub + ws.BRANCH_CHECK, "abc"]
+            cmd = [sys.executable, "-I", "-S", "-c",
+                   f"NOW={now}\n" + stub + source, "abc"]
             result = subprocess.run(cmd, capture_output=True)
             self.assertEqual(result.returncode == 0, now >= 21600, result.stderr)
             messages += result.stderr

@@ -244,18 +244,29 @@ class Reconciliation(unittest.TestCase):
                 self.assertEqual(row["status"], "prepared")
         with self.operations() as ops:
             self.assertIsNone(ops.state["intent"])
-        checks = self.replace(rc.gh_runtime, "GitHub").return_value.call
-        checks.return_value = dict(total_count=1, check_runs=[])
+        original_get = self.api.get
+        checks_value = dict(total_count=1, check_runs=[])
+        checks_paths = []
+
+        def get_path(path):
+            if "check-runs?filter=all" in path:
+                checks_paths.append(path)
+                return deepcopy(checks_value)
+            return original_get(path)
+
+        get_patch = patch.object(self.api, "get", side_effect=get_path)
+        get_patch.start()
+        self.addCleanup(get_patch.stop)
         self.assertRaises(rc.Failure, self.pause_tick)
-        checks.return_value["check_runs"].append(dict(head_sha=HEAD, external_id=rc.gh_review.external_id(self.api, row)))
+        checks_value["check_runs"].append(dict(head_sha=HEAD, external_id=rc.gh_review.external_id(self.api, row)))
         self.assertRaises(rc.Failure, self.pause_tick)
-        checks.return_value = dict(total_count=0, check_runs=[])
+        checks_value = dict(total_count=0, check_runs=[])
         self.api.reviews.append(dict(body=rc.gh_review.marker(row), user=self.api.bots["code-review"]))
         self.assertRaises(rc.Failure, self.pause_tick)
         self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
         self.api.reviews.clear()
         self.assertEqual(self.pause_tick(), "suspended")
-        self.assertIn("filter=all", checks.call_args.args[2])
+        self.assertTrue(any("filter=all" in path for path in checks_paths))
         self.api.main_sha = TIP
         self.api.pr["base"]["sha"] = TIP
         self.view["pulls"][0]["base_sha"] = TIP
@@ -531,7 +542,19 @@ class Reconciliation(unittest.TestCase):
             headRefOid=HEAD, baseRefOid=BASE,
             reviewThreads=dict(pageInfo={"hasNextPage": False}, nodes=[], totalCount=0))
         checks = self.replace(rc, "runs")
-        actions = self.replace(rc.gh_runtime, "GitHub").return_value.call
+        original_get = self.api.get
+        actions_value = [None]
+        action_paths = []
+
+        def get_path(path):
+            if "/actions/runs?" in path:
+                action_paths.append(path)
+                return deepcopy(actions_value[0])
+            return original_get(path)
+
+        get_patch = patch.object(self.api, "get", side_effect=get_path)
+        get_patch.start()
+        self.addCleanup(get_patch.stop)
         jobs, workflows = [], []
         checks.return_value = self.api.runs.copy()
         self.assertEqual(self.review_step(), "waiting-ci")
@@ -544,10 +567,10 @@ class Reconciliation(unittest.TestCase):
                                   conclusion="success", head_repository={"id": 11}, repository={"id": 11},
                                   pull_requests=[{"number": 3}]))
             checks.return_value = [*self.api.runs, *jobs]
-            actions.return_value = dict(total_count=i, workflow_runs=workflows)
+            actions_value[0] = dict(total_count=i, workflow_runs=workflows)
             self.assertEqual(self.review_step(), "merge")
-        actions.assert_called_with("События CI", "GET",
-                                   f"/repos/example/work/actions/runs?head_sha={HEAD}&per_page=100", None)
+        self.assertEqual(action_paths[-1],
+                         f"/repos/example/work/actions/runs?head_sha={HEAD}&per_page=100")
         for job, workflow in zip(jobs, workflows):
             tests = dict(job, id=job["id"] + 100, name="tests")
             checks.return_value.append(tests)
@@ -565,7 +588,8 @@ class Reconciliation(unittest.TestCase):
         for obj, change in ((jobs[1], dict(id=1)), (jobs[1], dict(check_suite={"id": 11})),
                             (jobs[1], dict(head_sha=BASE)), (workflows[1], dict(event="push")),
                             (workflows[1], dict(pull_requests=[{"number": 4}])),
-                            (workflows[0], dict(conclusion="failure")), (actions.return_value, dict(total_count=3))):
+                            (workflows[0], dict(conclusion="failure")),
+                            (actions_value[0], dict(total_count=3))):
             with patch.dict(obj, change):
                 self.assertRaises(rc.Failure, self.review_step)
         checks.return_value.append(dict(self.api.runs[0], id=999))

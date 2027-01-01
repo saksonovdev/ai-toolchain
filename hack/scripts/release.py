@@ -85,11 +85,11 @@ def editorial():
             "pending_notes": pending_notes, "plan": tasks, "pending_plan": sorted(set(tasks) - covered)}
 
 
-def ci(root, tip, branch):
+def ci(api, root, tip, branch):
     pinned = branch["protection"]["required_status_checks"]["checks"]
     require({item["context"] for item in pinned} == {"lint", "code-review"} and len(pinned) == 2)
-    # Публичное чтение не расширяет права токена develop.
-    data = GitHub().call("CI main", "GET", f"{root}/commits/{tip}/check-runs?per_page=100", None)
+    # Токен develop с правом Checks: read: анонимный запасной путь не используется.
+    data = api.get(f"{root}/commits/{tip}/check-runs?per_page=100")
     runs = complete(data["check_runs"], data["total_count"])
     lint = [run for run in runs if run["name"] == "lint"]
     require(all(run["head_sha"] == tip for run in runs))
@@ -105,7 +105,7 @@ def assess(api, data):
     require(history("rev-parse", "--is-shallow-repository") == ["false"])
     branch = api.get(root + "/branches/main")
     require(branch["commit"]["sha"] == tip and branch["protected"] is True)
-    green = ci(root, tip, branch)
+    green = ci(api, root, tip, branch)
     tags, releases, stable = inventory(api, root)
     issues, pulls = {}, {}
     for item in api.pages(root + "/issues?state=open&per_page=100"):

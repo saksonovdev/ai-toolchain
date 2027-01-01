@@ -336,7 +336,7 @@ def human_input(api, view):
 def runs(api, head, *, all_attempts=False):
     scope = "all" if all_attempts else "latest"
     path = f"/repos/{api.repo}/commits/{head}/check-runs?filter={scope}&per_page=100"
-    result = gh_runtime.GitHub().call("Проверки PR", "GET", path, None)
+    result = api.get(path)
     items = gh_pr.complete(result["check_runs"], result["total_count"])
     require(all(r["head_sha"] == head for r in items), UNKNOWN)
     return items
@@ -482,9 +482,9 @@ def ci_step(api, data, checks):
     if not lint:
         return "waiting-ci"
     # У push и pull_request разные наборы проверок на одном SHA.
-    # Читаем публичные данные Actions без расширения прав App.
+    # Читаем Actions токеном develop с правом Actions: read.
     path = f"/repos/{api.repo}/actions/runs?head_sha={data['sha']}&per_page=100"
-    result = gh_runtime.GitHub().call("События CI", "GET", path, None)
+    result = api.get(path)
     workflows = [w for w in gh_pr.complete(result["workflow_runs"], result["total_count"])
                  if w["path"] == ".github/workflows/ci.yml"]
     suites = {number(w["check_suite_id"]): w for w in workflows}
