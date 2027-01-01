@@ -66,3 +66,7 @@ nav:
       - Доступ к внешним источникам: integrations/README.md
       - Чтение одной задачи GitHub: integrations/github-cli/README.md
       - Чтение одного обновления Telegram: integrations/telegram-cli/README.md
+  - Работа на Android:
+      - Мобильное рабочее место: mobile/README.md
+      - TG_AITool в Termux: mobile/termux/README.md
+      - Telegram в RikkaHub через локальный MCP: mobile/telegram-rikkahub/README.md
