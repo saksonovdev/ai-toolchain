@@ -352,33 +352,44 @@ def review_evidence(api, journal, data, checks):
 def confirm_merge(api, state, issue_id):
     import release
 
-    target = flow.completed(api, state, issue_id)
     tip = flow.clean_main(api)
     with locked(state, gh_runtime.current()) as ops, gh_review.locked(api) as journal:
         row = ops.state["intent"]
         effect = row["expected"] if row else ops.last("merge")
-        require(effect and effect["command"] == "merge" and effect["pr"] == target == ops.pull_number()
+        require(effect and effect["command"] == "merge"
                 and effect["sha"] == effect["parent"] == _git("rev-parse", "HEAD")
                 and not _git("status", "--porcelain", "-uall", "--ignore-submodules=none"), UNKNOWN)
-        if not row:
-            require(ops.state["done"][-1]["proof"]["merge_commit_sha"] == tip, UNKNOWN)
+        if row:
+            merge_commit = tip
+        else:
+            last = ops.state["done"][-1]
+            require(last["expected"] == effect and last["proof"].get("pr") == effect["pr"] == ops.pull_number()
+                    and last["proof"].get("sha") == effect["sha"], UNKNOWN)
+            merge_commit = gh_pr.sha(last["proof"].get("merge_commit_sha"))
+            if merge_commit != tip:
+                require(flow.git("merge-base", "--is-ancestor", merge_commit, tip).returncode == 0, UNKNOWN)
+        with directory(ROOT):
+            target = flow.completed(api, state, issue_id, merge_commit=merge_commit)
+        require(effect["pr"] == target == ops.pull_number(), UNKNOWN)
         head = effect["sha"]
         root = f"/repos/{api.repo}"
         pr = api.get(f"{root}/pulls/{target}")
         require(pr["head"]["sha"] == head and pr["base"]["sha"] == effect["base_sha"]
-                and gh_pr.graphql_pull(api, effect, gh_pr.MERGED)["mergeCommit"]["oid"] == tip, UNKNOWN)
+                and gh_pr.graphql_pull(api, effect, gh_pr.MERGED)["mergeCommit"]["oid"] == merge_commit,
+                UNKNOWN)
         gh_history.verify(api, f"ai/{state['issue']}", [head], published=head, issue=state["issue"])
         review_evidence(api, journal, effect, runs(api, head))
-        require(_git("rev-parse", head + "^{tree}") == _git("rev-parse", tip + "^{tree}")
-                == api.get(f"{root}/git/commits/{tip}")["tree"]["sha"],
+        require(_git("rev-parse", head + "^{tree}") == _git("rev-parse", merge_commit + "^{tree}")
+                == api.get(f"{root}/git/commits/{merge_commit}")["tree"]["sha"],
                 "Дерево main отличается от одобренного.")
         branch = api.get(root + "/branches/main")
         require(branch["protected"] is True and branch["commit"]["sha"] == tip
                 and release.ci(api, root, tip, branch), "Дождитесь успешного CI на результате слияния.")
         with directory(ROOT):
-            require(flow.clean_main(api) == tip and flow.completed(api, state, issue_id) == target, STALE)
+            require(flow.clean_main(api) == tip and flow.completed(
+                api, state, issue_id, merge_commit=merge_commit) == target, STALE)
         if row:
-            ops.confirm(pr=target, merge_commit_sha=tip)
+            ops.confirm(pr=target, merge_commit_sha=merge_commit)
         with directory(ROOT):
             finish_merge(state, effect)
     return target
