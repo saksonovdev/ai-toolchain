@@ -338,12 +338,13 @@ task gh:pr:request-review. Перед каждым назначением про
     require(result.returncode == 0, PENDING)
 
 
-def completed(api, state, issue_id):
+def completed(api, state, issue_id, *, merge_commit=None):
     root = f"/repos/{api.repo}"
     n = state["issue"]
     tip = clean_main(api)
-    require(tip != state["base_sha"])
-    matches = api.pages(f"{root}/commits/{tip}/pulls")
+    merge_sha = tip if merge_commit is None else gh_pr.sha(merge_commit)
+    require(merge_sha != state["base_sha"])
+    matches = api.pages(f"{root}/commits/{merge_sha}/pulls")
     require(len(matches) == 1)
     target = number(matches[0]["number"])
     pr = api.get(f"{root}/pulls/{target}")
@@ -356,7 +357,7 @@ def completed(api, state, issue_id):
             and gh_pr.text(pr["body"]).splitlines()[0] == f"Closes #{n}")
     # GitHub не всегда возвращает merge_commit_sha в REST (как и для gh:pr:merge).
     merged = gh_pr.graphql_pull(api, {"pr": target}, gh_pr.MERGED)
-    require(merged["merged"] is True and merged["mergeCommit"]["oid"] == tip
+    require(merged["merged"] is True and merged["mergeCommit"]["oid"] == merge_sha
             and merged["headRefOid"] == gh_pr.sha(pr["head"]["sha"]))
     # gh_issues.read_issue принимает только открытые задачи.
     issue = api.get(f"{root}/issues/{n}")

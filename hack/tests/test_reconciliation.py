@@ -1210,3 +1210,55 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(writes, self.api.writes)
         self.assertIs(ci.call_args.args[0], self.api)
         oc.assert_not_called()
+
+    def test_completed_merge_after_main_advanced_by_manual_pr(self):
+        later = "e" * 40
+        effect = dict(command="merge", parent=HEAD, sha=HEAD, pr=3, base_sha=BASE)
+        with self.operations() as ops:
+            rc.gh_pr.run(self.api, "review", DATA)
+            rc.gh_history.record(self.api, "ai/7", HEAD)
+            rc.gh_history.record(self.api, "ai/7", HEAD, issue=7)
+            ops.begin(dict(command="pr", sha=HEAD))
+            ops.confirm(pr=3)
+            ops.begin(effect)
+            ops.confirm(pr=3, sha=HEAD, merge_commit_sha=TIP)
+        update = rc.Store("github-main-update")
+        with update.locked() as lock:
+            rc.flow.save(update, lock, None, rc.merge_owner(ATTEMPT, effect))
+        self.api.pr.update(state="closed", merged=True, merged_by=self.api.bots["develop"])
+        self.replace(rc.flow, "clean_main").return_value = later
+        self.replace(rc.gh_pr, "graphql_pull").return_value = {
+            "merged": True, "mergeCommit": {"oid": TIP}, "headRefOid": HEAD}
+        self.replace(rc, "runs").return_value = self.api.runs
+        self.replace(rc.flow, "git", Mock(return_value=Mock(returncode=0)))
+        ci = self.replace(release, "ci", Mock(return_value=True))
+        original_get, original_pages = self.api.get, self.api.pages
+
+        def get(path):
+            if path.endswith("/issues/7"):
+                return dict(ISSUE, state="closed", state_reason="completed")
+            if path.endswith("/branches/main"):
+                return dict(name="main", protected=True, commit=dict(sha=later))
+            if path.endswith("/git/commits/" + TIP):
+                return {"tree": {"sha": TREE}}
+            return original_get(path)
+
+        def pages(path):
+            if path.endswith(f"/commits/{TIP}/pulls"):
+                return [self.api.pr]
+            return original_pages(path)
+
+        self.api.get, self.api.pages = get, pages
+        self.replace(workspace, "REPO_ID", 11)
+        self.replace(workspace, "binding").return_value = ({}, {})
+        self.replace(workspace, "oc")
+        with rc.directory(self.target):
+            before = rc.Store("github-operations").snapshot()[0]
+        self.assertEqual(workspace.tick(self.api, {"enabled": True}, later), "completed")
+        self.assertIsNone(workspace.pending())
+        self.assertEqual(update.snapshot()[0], {"idle": True})
+        with rc.directory(self.target):
+            self.assertEqual(rc.Store("github-operations").snapshot()[0], before)
+        rc.flow.git.assert_called_with("merge-base", "--is-ancestor", TIP, later)
+        self.assertIs(ci.call_args.args[0], self.api)
+        self.assertEqual(ci.call_args.args[2], later)
