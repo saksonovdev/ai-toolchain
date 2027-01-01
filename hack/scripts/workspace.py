@@ -375,13 +375,22 @@ def timer(state, create=False):
         state["timer"] = entries[0]["id"]
     require(len(entries) == 1, "Нужен ровно один таймер. Сверьте OpenCode Automations.")
     item = entries[0]
+    current = action()
     legacy = item["action"] == action(legacy=True)
     previous = item["action"] == action(previous=True)
+    old_current = None
+    if sys.executable != "/usr/bin/python3":
+        old_current = {"type": "shell", "command": current["command"].replace(
+            shlex.quote(sys.executable), "/usr/bin/python3", 1)}
     require(item["id"] == state.get("timer") and item["sessionID"] == state["Scheduler"]
-            and item["directory"] == str(ROOT) and (legacy or previous or item["action"] == action())
+            and item["directory"] == str(ROOT)
+            and (legacy or previous or old_current == item["action"] or item["action"] == current)
             and item["trigger"] == TRIGGER, "Изменились каталог, сессия или команда таймера.")
     if legacy or previous:
         print("Обновите действие таймера по docs/WORKSPACE.md: прежняя проверка main использует анонимный запрос.",
+              file=sys.stderr)
+    elif old_current == item["action"]:
+        print("Обновите действие таймера по docs/WORKSPACE.md: прежний интерпретатор проверки main не читает Keychain.",
               file=sys.stderr)
     return item
 

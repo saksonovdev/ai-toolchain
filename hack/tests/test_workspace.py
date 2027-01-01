@@ -341,6 +341,13 @@ subprocess.run = fake_run
                 item["action"]["command"] += " "
                 with self.assertRaises(ws.Failure):
                     ws.timer(self.state)
+        old_current = {"type": "shell", "command": ws.action()["command"].replace(
+            shlex.quote(sys.executable), "/usr/bin/python3", 1)}
+        if old_current["command"] != ws.action()["command"]:
+            item["action"] = old_current
+            with patch.object(sys, "stderr") as warnings:
+                ws.timer(self.state)
+                self.assertTrue(warnings.write.called)
         item["action"] = ws.action()
         self.assertEqual(ws.timer(self.state)["id"], self.state["timer"])
 

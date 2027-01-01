@@ -264,7 +264,7 @@ task workspace:checkout:verify LANE=maintenance
 чистой `main` получает новую команду:
 
 ```sh
-python3 -I -B - <<'PY'
+hack/scripts/.venv/bin/python3 -I -B - <<'PY'
 import sys
 sys.path.insert(0, "hack/scripts")
 import workspace
