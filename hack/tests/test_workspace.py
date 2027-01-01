@@ -329,6 +329,20 @@ subprocess.run = fake_run
             ws.sessions(self.state, Mock())
         self.assertTrue(all(m == "get" for m, _ in self.calls))
 
+    def test_b2_action_requires_exact_source_and_shell(self):
+        ws.sessions(self.state, Mock())
+        item = ws.timer(self.state, create=True)
+        with patch.object(ws, "BRANCH_CHECK", "print('old')"):
+            old = ws.action()
+            digest = ws.hashlib.sha256(shlex.quote(ws.BRANCH_CHECK).encode()).hexdigest()
+        with patch.object(ws, "B2_CHECK_SHA256", digest), patch.object(sys, "stderr", io.StringIO()) as log:
+            item["action"] = old
+            self.assertEqual(ws.timer(self.state)["id"], self.state["timer"])
+            self.assertIn("завысить остаток", log.getvalue())
+            for command in (old["command"] + " ", old["command"].replace("print(", "exec(")):
+                item["action"] = dict(old, command=command)
+                self.assertRaises(ws.Failure, ws.timer, self.state)
+
     def test_legacy_action_migration(self):
         ws.sessions(self.state, Mock())
         item = ws.timer(self.state, create=True)

@@ -38,6 +38,9 @@ class PrivacyViolation(Failure):
 
 
 def query_fields(query):
+    # В Python 3.9 строгий parse_qsl отклоняет даже отсутствие параметров.
+    if query == "":
+        return {}
     try:
         pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True, errors="strict")
     except ValueError:

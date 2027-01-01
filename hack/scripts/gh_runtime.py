@@ -1350,6 +1350,10 @@ def main(argv):
         print("Использование: gh-cli.py {connect-apps|status|audit|" + "|".join(WORKFLOW) + "}",
               file=sys.stderr)
         return 2
+    if os.environ.get("GH_BACKGROUND") == "1" and argv[0] in (
+            "status", "queue", "issue", "release-check", "backlog-issues"):
+        with gh_budget.observation():
+            return guarded(invoke, argv[0])
     return guarded(invoke, argv[0])
 
 

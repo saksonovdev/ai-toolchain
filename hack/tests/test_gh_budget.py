@@ -65,6 +65,71 @@ class BudgetTests(unittest.TestCase):
         with patch.object(gh_budget.time, "time", return_value=self.now):
             budget.complete(reservation, outcome)
 
+    def test_background_leaves_headroom_with_inflight_requests(self):
+        with checkout():
+            budget = gh_budget.Budget()
+            for resource, floor in (("rest", 100), ("graphql", 10)):
+                scope = "installation:100:" + resource
+                reset = self.now + 600
+                self.complete(budget, self.reserve(budget, scope),
+                              dict(kind="success", remaining=floor + 1, reset=reset))
+                with gh_budget.observation():
+                    held = self.reserve(budget, scope)
+                    for _ in range(2):
+                        with self.assertRaises(gh_budget.ObservationDeferred) as caught:
+                            self.reserve(gh_budget.Budget(), scope)
+                        self.assertEqual(caught.exception.until, reset)
+                        self.assertIn("резерв", str(caught.exception))
+                required = self.reserve(budget, scope)
+                entry = budget.snapshot(self.now)["scopes"][scope]
+                self.assertEqual((entry["until"], entry["deferred"]), (0, 2))
+                self.assertEqual(len(entry["reservations"]), 2)
+                for request in (held, required):
+                    budget.release(request, now=self.now)
+                self.now = reset
+                with gh_budget.observation():
+                    self.reserve(budget, scope)
+
+    def test_late_response_cannot_reopen_background_budget(self):
+        with checkout():
+            for resource, floor in (("rest", 100), ("graphql", 10)):
+                with self.subTest(resource=resource):
+                    budget = gh_budget.Budget()
+                    scope = "installation:100:" + resource
+                    reset = self.now + 600
+                    self.complete(budget, self.reserve(budget, scope),
+                                  dict(kind="success", remaining=floor + 2, reset=reset))
+                    with gh_budget.observation():
+                        first = self.reserve(budget, scope)
+                        second = self.reserve(budget, scope)
+                    self.complete(budget, second, dict(kind="success", remaining=floor, reset=reset))
+                    self.complete(budget, first, dict(kind="success", remaining=floor + 1, reset=reset))
+                    budget = gh_budget.Budget()
+                    entry = budget.snapshot(self.now)["scopes"][scope]
+                    self.assertEqual((entry["remaining"], entry["reservations"]), (floor, []))
+                    with gh_budget.observation(), self.assertRaises(gh_budget.ObservationDeferred) as blocked:
+                        self.reserve(budget, scope)
+                    self.assertEqual(blocked.exception.until, reset)
+                    self.complete(budget, self.reserve(budget, scope),
+                                  dict(kind="success", remaining=floor - 1, reset=reset))
+                    self.now = reset
+                    with gh_budget.observation():
+                        self.complete(budget, self.reserve(budget, scope),
+                                      dict(kind="success", remaining=999, reset=reset + 600))
+                        self.assertEqual(budget.snapshot(self.now)["scopes"][scope]["remaining"], 999)
+                        budget.release(self.reserve(budget, scope), now=self.now)
+
+    def test_missing_headers_cannot_erase_an_active_window(self):
+        state = core.new_state(self.now)
+        scope = "installation:100:rest"
+        reset = self.now + 600
+        for headers in (dict(remaining=101, reset=reset), {}, dict(remaining=102)):
+            row = core.reserve(state, scope, self.now)
+            entry = core.complete(state, row, dict(kind="success", **headers), self.now)
+        self.assertEqual((entry["remaining"], entry["reset"]), (100, reset))
+        with self.assertRaises(core.BudgetBlocked):
+            gh_budget.check_observation(state, scope, "develop", self.now)
+
     def test_scopes_share_one_budget_per_installation_and_resource(self):
         with checkout():
             budget = gh_budget.Budget()

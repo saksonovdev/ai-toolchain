@@ -287,9 +287,18 @@ def _meta(outcome):
     return values
 
 
-def _apply_headers(entry, meta, stale):
+def _apply_headers(entry, meta, stale, now, cost):
     if stale:
         return
+    # Порядок прихода ответов не определяет порядок расхода квоты.
+    # Больший остаток подтверждает только следующее окно.
+    if (entry["remaining"] is not None and entry["reset"] > now
+            and meta["reset"] in (None, entry["reset"])):
+        if meta["remaining"] is None:
+            entry["remaining"] = max(0, entry["remaining"] - cost)
+            entry["source"] = "local"
+            return
+        meta["remaining"] = min(entry["remaining"], meta["remaining"])
     if meta["remaining"] is None and meta["reset"] is None:
         entry.update(remaining=None, limit=None, reset=0, source="none")
         return
@@ -327,7 +336,7 @@ def complete(state, reservation, outcome, now):
     meta = _meta(outcome)
     stale = meta["reset"] is not None and entry["reset"] > 0 and meta["reset"] < entry["reset"]
     same_window = not stale and entry["epoch"] == reservation.get("epoch")
-    _apply_headers(entry, meta, stale)
+    _apply_headers(entry, meta, stale, now, reservation["cost"])
     if kind == "success":
         if entry["until"] > 0 and same_window and (
                 entry["until"] <= now or reservation.get("probe")):

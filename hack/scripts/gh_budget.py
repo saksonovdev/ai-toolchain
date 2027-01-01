@@ -1,6 +1,7 @@
 """Общий бюджет запросов GitHub для CLI, таймера, CI и рабочих деревьев."""
 
 import contextlib
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import time
@@ -13,6 +14,36 @@ from local_config import Failure, Store, git
 SERVICE = "github-quota"
 ANONYMOUS = core.ANONYMOUS
 PROBE_LEASE = core.PROBE_LEASE
+RESERVE = {"rest": 100, "graphql": 10}
+_background = ContextVar("github_background", default=False)
+
+
+@contextlib.contextmanager
+def observation():
+    token = _background.set(True)
+    try:
+        yield
+    finally:
+        _background.reset(token)
+
+
+class ObservationDeferred(RateLimited):
+    """Резерв ограничивает только фоновые чтения."""
+
+
+def check_observation(state, scope, role, now, cost=1):
+    core.check_time(state, now)
+    entry = core.entry_for(state, scope, now)
+    remaining = entry["remaining"]
+    # После сброса обычный механизм разрешает контрольную пробу.
+    if remaining is None or 0 < entry["reset"] <= now or entry["until"] > now:
+        return
+    free = remaining - sum(row["cost"] for row in entry["reservations"])
+    floor = RESERVE[scope.rsplit(":", 1)[-1]]
+    if free - cost < floor:
+        entry["deferred"] += 1
+        core.blocked(entry, scope, reason="reserve", role=role, until=entry["reset"] or now + 60,
+                     prefix=f"Фоновое чтение отложено: резерв обязательных проверок ({floor})")
 
 
 def trusted_root():
@@ -58,7 +89,9 @@ class Reservation:
 
 
 def _blocked(exc):
-    if exc.temporary:
+    if exc.reason == "reserve":
+        error = ObservationDeferred(str(exc), exc.until)
+    elif exc.temporary:
         error = TemporaryFailure(str(exc), exc.until)
     else:
         error = RateLimited(str(exc), exc.until)
@@ -96,6 +129,8 @@ class Budget:
         with trusted(), self.store.locked() as lock:
             state, previous, _ = self._load(lock, now, create=True)
             try:
+                if _background.get() and scope != ANONYMOUS:
+                    check_observation(state, scope, role, now, cost)
                 reservation = core.reserve(state, scope, now, role, probe_lease=probe_lease, cost=cost)
             except core.BudgetBlocked as exc:
                 try:
