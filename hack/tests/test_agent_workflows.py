@@ -279,7 +279,8 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(len(args), 5)
             for field in ("issue", "snapshot", "repo_id", "base_sha"):
                 self.assertIn(f"{field}={state[field]}", args[-1])
-            for required in ("docs/agents/autodev.md", "Личный gh запрещён", "### Условия слияния",
+            for required in ("docs/agents/autodev.md", "Личный gh запрещён", "только как резерв",
+                             "невозможно выполнить от имени бота", "### Условия слияния",
                              "source=queue", "AGENTS.md", "независимое ревью", "указания",
                              "approve-development", "resume-development", "Не меняй approvers",
                              "После слияния обязательно", "только чтения", "все изменения",
