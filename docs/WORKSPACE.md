@@ -131,6 +131,64 @@ ReviewAgent при запуске. При конфликте заголовко�
 данные одновременно, ошибка укажет занятое хранилище. Дождитесь завершения
 первой команды и сверьте состояние перед повтором.
 
+### Как различать причины ожидания
+
+В `task workspace:automation:status` поле `status` по-прежнему описывает
+таймер. В результате такта `status` и `step` содержат выбранный шаг.
+Состояния основной очереди находятся рядом, для обслуживания смотрите
+`maintenance_states` в статусе и `maintenance` в результате общего такта.
+См. [решение ADR о состояниях участников](https://github.com/saksonovdev/ai-toolchain/issues/57).
+
+Например, такт может вернуть такие поля:
+
+```yaml
+status: waiting-worker
+step: waiting-worker
+scheduler: {status: busy}
+worker: {status: waiting-provider}
+task: {issue: 7, status: blocked}
+provider:
+  status: unavailable
+  reason: provider.transport
+  elapsed_ms: 42000
+  retries: 3
+pull_request: {status: open, number: 8}
+review: {status: approved, id: 12}
+ci:
+  status: in-progress
+  checks:
+    - {name: lint, id: 10, status: success}
+    - {name: lint, id: 11, status: success}
+    - {name: code-review, id: 13, status: in-progress}
+```
+
+- `scheduler`: такт показывает `busy`, при недоступности сервиса возможен
+  `failed`. Статус сверяет активность сессии диспетчера (`busy`, `idle`).
+  Остановленный таймер или выключенная обработка дают `paused`.
+- `worker`: OpenCode ищет сессию по выдаче и каталогу. `busy` подтверждает
+  занятость, включая долгий инструмент. После остановки видны `idle`
+  или `failed`, если последний ответ завершился ошибкой.
+- `provider`: `unavailable` относится только к этому запросу. До первого
+  токена и вызовов инструментов текущий `retry` с номером от двух,
+  причиной `provider.transport` и будущим сроком даёт `waiting-provider`.
+  `elapsed_ms` отсчитывается от создания запроса, `retries` — номер повтора
+  OpenCode. После прогресса или истечения срока причина исчезает.
+- `task`: выдача означает `in-progress`, ожидание провайдера, ошибка
+  исполнителя или приостановка — `blocked`. Такт подтверждения слияния
+  показывает `completed`.
+- `pull_request`: такт читает PR из журнала выдачи, проверяет репозиторий,
+  ветки и SHA. Возможны `draft`, `open`, `closed`, `merged`.
+  `review` связывает ID отзыва и попытку ревью с обеими вершинами:
+  `pending`, `approved`, `changes-requested`, `dismissed`.
+- `ci`: у запусков `lint`, `tests` и `code-review` отдельные ID.
+  Возможны `queued`, `in-progress`, `failure`, `cancelled`, `success`.
+  Для успеха нужны все три проверки. При чтении статуса сведения GitHub
+  берутся из последнего такта (`observed_at` в секундах Unix) в течение
+  60 секунд при совпадении выдачи, локальных вершин и журналов.
+
+`unknown` означает нехватку свежих данных. Статус не обращается к GitHub.
+Наблюдения не разрешают повторную доставку, смену модели или слияние.
+
 `active` у таймера с `enabled: false` означает наблюдение. Контрольный
 такт можно запустить в OpenCode Automations вручную. В первый такт и при
 смене SHA PlanAgent сверяет OpenSpec с задачами и PR, ReleaseAgent

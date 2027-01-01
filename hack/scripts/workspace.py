@@ -15,6 +15,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hack/scripts"))
 import agent_workflows as flow
+import diagnostics
 import gh_audit
 import gh_budget
 import gh_runtime as gh
@@ -646,7 +647,7 @@ def checked_timer(state, create=False, roles=ROLES):
     return timer(state, create=create)
 
 
-def automation_status(store):
+def automation_status(store, sha=None):
     for _ in range(2):
         try:
             state, previous = workspace_snapshot(store)
@@ -660,12 +661,33 @@ def automation_status(store):
             role = "MaintenanceScheduler"
             require(check_session(role, oc("get", "/api/session/" + state[role])) == state[role])
             details["maintenance"] = pending(flow.MAINTENANCE) or "idle"
+        snapshots = state.get("observations", {})
+        for lane, role, current_attempt in (
+                (flow.PRIMARY, "Scheduler", attempt),
+                (flow.MAINTENANCE, "MaintenanceScheduler", details.get("maintenance"))):
+            if role not in state:
+                continue
+            scheduler = "paused"
+            if item["status"] == "active" and state["enabled"]:
+                try:
+                    active = oc("get", "/api/session/active")
+                    require(isinstance(active, dict))
+                    scheduler = "busy" if state[role] in active else "idle"
+                except Exception:
+                    scheduler = "unknown"
+            observed = diagnostics.observe(current_attempt if current_attempt != "idle" else None,
+                                           oc, scheduler, base=sha, cache=snapshots.get(lane))
+            if lane == flow.PRIMARY:
+                details.update(observed)
+            else:
+                details["maintenance_states"] = observed
         try:
             _, current = workspace_snapshot(store)
         except VersionChanged:
             continue
         if version(previous) == version(current):
-            return {**state, **details, "status": item["status"], "attempt": attempt or "idle"}
+            public = {k: v for k, v in state.items() if k != "observations"}
+            return {**public, **details, "status": item["status"], "attempt": attempt or "idle"}
     raise Failure("Состояние workspace менялось во время проверки. Повторите чтение статуса.")
 
 
@@ -695,7 +717,7 @@ def enable_maintenance(state, save):
 def configure(command, client, sha, lane=flow.PRIMARY):
     store = Store("workspace")
     if command == "status":
-        return automation_status(store)
+        return automation_status(store, sha)
     with store.locked() as lock:
         state, previous = workspace_snapshot(store, initialize=command == "sessions")
 
@@ -747,13 +769,22 @@ def configure(command, client, sha, lane=flow.PRIMARY):
                         (attempt and attempt.get("retry") and attempt["attempt"] == expected)),
                         "Запуск запрещён или уже есть попытка.")
                 return state
+            before = pending(lane)
             try:
                 result = tick(client, state, sha, save, lane)
             except gh_budget.ObservationDeferred as exc:
-                # Не блокируем сверку pending на следующем такте общей паузой.
-                return {"status": "waiting", "sha": sha, "until": exc.until, "reason": str(exc)}
+                return {"status": "waiting", "sha": sha, "until": exc.until, "reason": str(exc),
+                        "step": "waiting", **diagnostics.observe(before, oc, "busy")}
+            # Подтверждаем выполненное действие до необязательных чтений.
             save()
-            return {"status": result, "sha": sha}
+            cache = {}
+            observed = diagnostics.observe(before, oc, "busy", client=client, base=sha, cache=cache)
+            if before and result in ("completed", "suspended"):
+                observed["task"]["status"] = "completed" if result == "completed" else "blocked"
+            if cache or "observations" in state:
+                state.setdefault("observations", {})[lane] = cache
+                save()
+            return {"status": result, "step": result, "sha": sha, **observed}
         if command in ("start", "monitor"):
             save()
         return {**state, "status": item["status"], "attempt": pending() or "idle"}
@@ -766,7 +797,10 @@ def confirm(message, expected):
 
 def tick_queues(cfg, record, sha):
     def run(lane, name):
-        return recovery.check(name, lambda: online("tick", cfg, record, sha, lane))
+        result = recovery.check(name, lambda: online("tick", cfg, record, sha, lane))
+        if result.get("status") == "waiting" and "scheduler" not in result:
+            result.update(step="waiting", **diagnostics.observe(None, oc, "failed"))
+        return result
 
     state, _ = workspace_snapshot(Store("workspace"))
     if "MaintenanceScheduler" not in state:

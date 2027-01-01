@@ -442,7 +442,11 @@ class Reconciliation(unittest.TestCase):
         def resume():
             return rc.resume(self.api, ATTEMPT, {}, BASE, oc)
 
-        self.assertEqual(resume(), "waiting-worker")
+        import diagnostics
+        for _ in range(2):
+            self.assertEqual(resume(), "waiting-worker")
+            self.assertEqual(diagnostics.observe(ATTEMPT, oc, "busy")["worker"]["status"], "busy")
+        self.assertFalse(calls)
         active.clear()
         with patch.object(rc.flow, "AUTODEV_RULES", self.target / "missing"):
             self.assertRaisesRegex(rc.Failure, "AutoDev", resume)
