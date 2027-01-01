@@ -354,6 +354,7 @@ def confirm_merge(api, state, issue_id):
 
     tip = flow.clean_main(api)
     with locked(state, gh_runtime.current()) as ops, gh_review.locked(api) as journal:
+        require(not ops.state.get("sending"), "Сверьте доставку продолжения в OpenCode.")
         row = ops.state["intent"]
         effect = row["expected"] if row else ops.last("merge")
         require(effect and effect["command"] == "merge"
