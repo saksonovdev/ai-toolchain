@@ -1165,8 +1165,13 @@ class Reconciliation(unittest.TestCase):
         self.replace(rc.flow, "completed").return_value = 3
         self.replace(rc.gh_pr, "graphql_pull").return_value = {"mergeCommit": {"oid": TIP}}
         self.replace(rc, "runs").return_value = self.api.runs
-        ci = self.replace(release, "ci")
-        ci.return_value = True
+        ci_green = {"value": True}
+
+        def ci(api, root, tip, branch):
+            self.assertIs(api, self.api)
+            return ci_green["value"]
+
+        ci = self.replace(release, "ci", Mock(side_effect=ci))
         original = self.api.get
         commit = {"tree": {"sha": TREE}}
 
@@ -1196,11 +1201,12 @@ class Reconciliation(unittest.TestCase):
             with patch.dict(obj, change):
                 self.assertRaises(rc.Failure, tick)
                 self.assertEqual(workspace.pending(), ATTEMPT)
-        ci.return_value = False
+        ci_green["value"] = False
         self.assertRaises(rc.Failure, tick)
         self.assertEqual(workspace.pending(), ATTEMPT)
-        ci.return_value = True
+        ci_green["value"] = True
         self.assertEqual(tick(), "completed")
         self.assertIsNone(workspace.pending())
         self.assertEqual(writes, self.api.writes)
+        self.assertIs(ci.call_args.args[0], self.api)
         oc.assert_not_called()

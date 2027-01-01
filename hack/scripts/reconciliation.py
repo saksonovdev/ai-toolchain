@@ -374,7 +374,7 @@ def confirm_merge(api, state, issue_id):
                 "Дерево main отличается от одобренного.")
         branch = api.get(root + "/branches/main")
         require(branch["protected"] is True and branch["commit"]["sha"] == tip
-                and release.ci(root, tip, branch), "Дождитесь успешного CI на результате слияния.")
+                and release.ci(api, root, tip, branch), "Дождитесь успешного CI на результате слияния.")
         with directory(ROOT):
             require(flow.clean_main(api) == tip and flow.completed(api, state, issue_id) == target, STALE)
         if row:
