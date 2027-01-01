@@ -395,10 +395,11 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
                 if response.url != url:
                     raise CheckFailure("GitHub перенаправил запрос проверки main.")
                 status = getattr(response, "status", getattr(response, "code", 200))
-                meta = parse_meta(response.headers, status, now)
-                kind, _ = classify(status, expected, meta, now)
+                response_now = int(time.time())
+                meta = parse_meta(response.headers, status, response_now)
+                kind, _ = classify(status, expected, meta, response_now)
                 outcome = {**meta, "kind": kind, "status": status}
-                recorded = budget_complete(reservation, outcome, now)
+                recorded = budget_complete(reservation, outcome, response_now)
                 if status != expected:
                     failure_for(status, meta, step, (recorded or {}).get("until", 0))
                 if expected == 404:
@@ -409,10 +410,11 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
                 return json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             status = exc.code
-            meta = parse_meta(exc.headers, status, now)
-            kind, _ = classify(status, expected, meta, now)
+            response_now = int(time.time())
+            meta = parse_meta(exc.headers, status, response_now)
+            kind, _ = classify(status, expected, meta, response_now)
             outcome = {**meta, "kind": kind, "status": status}
-            recorded = budget_complete(reservation, outcome, now)
+            recorded = budget_complete(reservation, outcome, response_now)
             if status == expected:
                 return None
             failure_for(status, meta, step, (recorded or {}).get("until", 0))
@@ -422,7 +424,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
         if sent and outcome.get("kind") == "temporary":
             outcome = {"kind": "temporary", "until": 0, "status": 0, "role": ROLE}
             try:
-                budget_complete(reservation, outcome, now)
+                budget_complete(reservation, outcome, int(time.time()))
             except CheckFailure:
                 pass
         raise CheckFailure(f"{step}: временная ошибка сети GitHub.") from None
@@ -430,7 +432,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
         if sent and outcome.get("kind") == "temporary":
             outcome = {"kind": "temporary", "until": 0, "status": 0, "role": ROLE}
             try:
-                budget_complete(reservation, outcome, now)
+                budget_complete(reservation, outcome, int(time.time()))
             except CheckFailure:
                 pass
         raise CheckFailure(f"{step}: ошибка формата ответа GitHub.") from None

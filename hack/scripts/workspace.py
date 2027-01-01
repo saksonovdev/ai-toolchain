@@ -501,9 +501,12 @@ def confirm_stop(lane=flow.PRIMARY):
 def observations_available(client):
     if not isinstance(client, gh.API):
         return True
+    state = client._client.budget.snapshot()
     now = int(time.time())
-    state = client._client.budget.snapshot(now)
     try:
+        if now < state["observed_at"]:
+            raise gh_budget.core.BudgetError(
+                "Часы рабочего места откатились. Работа с бюджетом GitHub остановлена.")
         for path in ("/issues", "/graphql"):
             scope = gh_budget.scope_for_path(client.budget_base, path)
             gh_budget.core.require_restricted(state, scope, now, role=client.budget_role)
@@ -511,6 +514,8 @@ def observations_available(client):
     except gh_budget.core.BudgetBlocked as exc:
         print(str(exc), file=sys.stderr)
         return False
+    except gh_budget.core.BudgetError as exc:
+        raise gh.Failure(str(exc)) from None
     return True
 
 
