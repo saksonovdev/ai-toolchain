@@ -53,6 +53,14 @@ def quota_file():
     return Path(".local/config/github-quota/manifest.json")
 
 
+def load_branch_check():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "branch-check.py"
+    source = path.read_text().rsplit("\ntry:\n    check()", 1)[0]
+    namespace = {"__name__": "branch_check"}
+    exec(compile(source, str(path), "exec"), namespace)
+    return namespace
+
+
 class BudgetTests(unittest.TestCase):
     def setUp(self):
         self.now = 1_800_000_000
@@ -290,42 +298,133 @@ class BudgetTests(unittest.TestCase):
                     self.assertRaisesRegex(Failure, "откатились"):
                 budget.snapshot()
 
-    def test_branch_check_completes_with_current_time(self):
-        path = Path(__file__).resolve().parents[1] / "scripts" / "branch-check.py"
-        source = path.read_text().rsplit("\ntry:\n    check()", 1)[0]
-        namespace = {"__name__": "branch_check"}
-        exec(compile(source, str(path), "exec"), namespace)
-        calls = []
+    def test_locked_operations_read_time_under_lock(self):
+        with checkout():
+            budget = gh_budget.Budget()
+            clock = {"now": self.now}
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]):
+                budget.reserve("installation:100:rest")
+            original = gh_budget.Store.locked
 
-        def reserve(scope, now):
-            calls.append(("reserve", now))
-            return {"id": "reservation"}
+            @contextlib.contextmanager
+            def racing(store):
+                with original(store) as lock:
+                    clock["now"] += 1
+                    path = quota_file()
+                    data = json.loads(path.read_text())
+                    data["observed_at"] = clock["now"]
+                    path.write_text(json.dumps(data))
+                    yield lock
 
-        def complete(reservation, outcome, now):
-            calls.append(("complete", now))
-            return {}
+            scope = "installation:100:rest"
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]), \
+                    patch.object(gh_budget.Store, "locked", racing):
+                reservation = budget.reserve(scope)
+                budget.complete(reservation, {"kind": "success", "status": 200,
+                                              "remaining": 100, "reset": clock["now"] + 600})
+                held = budget.reserve(scope)
+                budget.release(held)
+                budget.record_restriction(scope, clock["now"] + 1000,
+                                          role="develop", reason="temporary")
+                gh_budget.record_restriction(scope, clock["now"] + 1000,
+                                             role="develop", reason="temporary")
+                gh_budget.clear_restriction(scope)
 
-        class Response:
-            url = "https://api.github.com/check"
-            status = 200
-            headers = {}
+    def test_read_only_operations_read_time_after_snapshot(self):
+        with checkout():
+            budget = gh_budget.Budget()
+            clock = {"now": self.now}
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]):
+                budget.reserve("installation:100:rest")
+            original = gh_budget.Store.snapshot
 
-            def __enter__(self):
-                return self
+            def snapshot(store):
+                data, previous = original(store)
+                clock["now"] += 1
+                data = deepcopy(data)
+                data["observed_at"] = clock["now"]
+                return data, previous
 
-            def __exit__(self, *args):
-                return False
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]), \
+                    patch.object(gh_budget.Store, "snapshot", snapshot):
+                self.assertIn("Квота GitHub", budget.describe()[0])
+                gh_budget.require_restriction("installation:200:rest")
 
-            def read(self, limit=-1):
-                return b"{}"
+    def test_operations_reject_real_clock_rollback(self):
+        with checkout():
+            budget = gh_budget.Budget()
+            with patch.object(gh_budget.time, "time", return_value=self.now):
+                first = budget.reserve("installation:100:rest")
+                second = budget.reserve("installation:100:rest")
+            calls = (
+                lambda: budget.reserve("installation:100:rest"),
+                lambda: budget.complete(first, {"kind": "success", "status": 200}),
+                lambda: budget.release(second),
+                lambda: budget.record_restriction("installation:100:rest", self.now + 100,
+                                                  role="develop", reason="temporary"),
+                lambda: gh_budget.record_restriction("installation:100:rest", self.now + 100,
+                                                     role="develop", reason="temporary"),
+                lambda: gh_budget.clear_restriction("installation:100:rest"),
+                lambda: gh_budget.require_restriction("installation:100:rest"),
+                lambda: budget.describe(),
+            )
+            with patch.object(gh_budget.time, "time", return_value=self.now - 1):
+                for call in calls:
+                    with self.subTest(call=call):
+                        with self.assertRaisesRegex(Failure, "откатились"):
+                            call()
 
-        namespace["budget_reserve"] = reserve
-        namespace["budget_complete"] = complete
-        with patch.object(namespace["urllib"].request, "urlopen", return_value=Response()), \
-                patch.object(namespace["time"], "time", side_effect=[1000, 1001]):
-            result = namespace["api_call"]("Проверка", "GET", "/check", None, "anonymous:api.github.com")
-        self.assertEqual(result, {})
-        self.assertEqual(calls, [("reserve", 1000), ("complete", 1001)])
+    def test_branch_check_budget_reads_time_under_lock_and_rejects_rollback(self):
+        with checkout():
+            namespace = load_branch_check()
+            path = quota_file()
+            clock = {"now": self.now}
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]):
+                reservation = namespace["budget_reserve"]("anonymous:api.github.com")
+                namespace["budget_complete"](reservation, {
+                    "kind": "success", "status": 200,
+                    "remaining": 100, "reset": self.now + 600})
+            original = namespace["BudgetLock"]
+
+            @contextlib.contextmanager
+            def racing_lock():
+                with original() as lock:
+                    clock["now"] += 1
+                    data = json.loads(path.read_text())
+                    data["observed_at"] = clock["now"]
+                    path.write_text(json.dumps(data))
+                    yield lock
+
+            class Response:
+                url = "https://api.github.com/check"
+                status = 200
+                headers = {}
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self, limit=-1):
+                    return b"{}"
+
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]), \
+                    patch.dict(namespace, {"BudgetLock": racing_lock}), \
+                    patch.object(namespace["urllib"].request, "urlopen", return_value=Response()):
+                result = namespace["api_call"]("Проверка", "GET", "/check", None,
+                                               "anonymous:api.github.com")
+            self.assertEqual(result, {})
+            self.assertEqual(json.loads(path.read_text())["observed_at"], clock["now"])
+            with patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]), \
+                    patch.dict(namespace, {"BudgetLock": racing_lock}):
+                held = namespace["budget_reserve"]("installation:100:rest")
+                namespace["budget_release"](held)
+                namespace["check_known_restriction"]("installation:100:rest")
+            observed = json.loads(path.read_text())["observed_at"]
+            with patch.object(gh_budget.time, "time", return_value=observed - 1), \
+                    self.assertRaisesRegex(namespace["CheckFailure"], "откатились"):
+                namespace["budget_reserve"]("anonymous:api.github.com")
 
     def test_stale_probe_after_crash_is_not_refunded(self):
         with checkout():

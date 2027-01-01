@@ -125,8 +125,8 @@ class Budget:
         return state, previous, data is None
 
     def reserve(self, scope, *, role=None, now=None, probe_lease=PROBE_LEASE, cost=1):
-        now = int(time.time()) if now is None else int(now)
         with trusted(), self.store.locked() as lock:
+            now = int(time.time()) if now is None else int(now)
             state, previous, _ = self._load(lock, now, create=True)
             try:
                 if _background.get() and scope != ANONYMOUS:
@@ -146,8 +146,8 @@ class Budget:
     def complete(self, reservation, outcome, now=None):
         if not isinstance(reservation, Reservation) or reservation.completed:
             return None
-        now = int(time.time()) if now is None else int(now)
         with trusted(), self.store.locked() as lock:
+            now = int(time.time()) if now is None else int(now)
             state, previous, _ = self._load(lock, now, create=True)
             payload = dict(outcome)
             if payload.get("role") is None:
@@ -165,8 +165,8 @@ class Budget:
     def release(self, reservation, now=None):
         if not isinstance(reservation, Reservation) or reservation.completed or reservation.sent:
             return
-        now = int(time.time()) if now is None else int(now)
         with trusted(), self.store.locked() as lock:
+            now = int(time.time()) if now is None else int(now)
             state, previous, _ = self._load(lock, now)
             if state is None:
                 return
@@ -178,23 +178,28 @@ class Budget:
                 self._save(lock, previous, state)
             reservation.completed = True
 
-    def snapshot(self, now=None):
+    def _state(self, now=None):
         with trusted():
             data, _ = self.store.snapshot()
             now = int(time.time()) if now is None else int(now)
             if data is None:
-                return core.new_state(now)
-            try:
-                state = core.migrate(data, now)
-            except core.BudgetError as exc:
-                raise Failure(str(exc)) from None
-        if now < state["observed_at"]:
-            raise Failure("Часы рабочего места откатились. Работа с бюджетом GitHub остановлена.")
+                state = core.new_state(now)
+            else:
+                try:
+                    state = core.migrate(data, now)
+                except core.BudgetError as exc:
+                    raise Failure(str(exc)) from None
+            if now < state["observed_at"]:
+                raise Failure("Часы рабочего места откатились. Работа с бюджетом GitHub остановлена.")
+        return state, now
+
+    def snapshot(self, now=None):
+        state, _ = self._state(now)
         return _copy(state)
 
     def record_restriction(self, scope, until, *, role=None, reason="rate-limited", now=None):
-        now = int(time.time()) if now is None else int(now)
         with trusted(), self.store.locked() as lock:
+            now = int(time.time()) if now is None else int(now)
             state, previous, _ = self._load(lock, now, create=True)
             try:
                 core.record_restriction(state, scope, until, role, reason, now)
@@ -203,17 +208,19 @@ class Budget:
             self._save(lock, previous, state)
 
     def describe(self, now=None):
-        now = int(time.time()) if now is None else int(now)
-        state = self.snapshot(now)
-        return core.describe(state, now)
+        state, current = self._state(now)
+        try:
+            return core.describe(state, current)
+        except core.BudgetError as exc:
+            raise Failure(str(exc)) from None
 
 
 def require_restriction(scope, *, now=None):
-    now = int(time.time()) if now is None else int(now)
     with trusted():
         data, _ = Store(SERVICE).snapshot()
         if data is None:
             return
+        now = int(time.time()) if now is None else int(now)
         try:
             state = core.migrate(data, now)
             core.require_restricted(state, scope, now)
@@ -224,9 +231,9 @@ def require_restriction(scope, *, now=None):
 
 
 def record_restriction(scope, until, *, role, reason, now=None):
-    now = int(time.time()) if now is None else int(now)
     budget = Budget()
     with trusted(), budget.store.locked() as lock:
+        now = int(time.time()) if now is None else int(now)
         state, previous, _ = budget._load(lock, now, create=True)
         try:
             core.record_restriction(state, scope, until, role, reason, now)
@@ -236,9 +243,9 @@ def record_restriction(scope, until, *, role, reason, now=None):
 
 
 def clear_restriction(scope, *, now=None):
-    now = int(time.time()) if now is None else int(now)
     budget = Budget()
     with trusted(), budget.store.locked() as lock:
+        now = int(time.time()) if now is None else int(now)
         state, previous, created = budget._load(lock, now)
         if state is None:
             return
