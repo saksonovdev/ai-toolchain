@@ -354,9 +354,10 @@ check()
 def action(legacy=False, previous=False):
     # Код проверки хранится в самом таймере, вне проверяемого дерева.
     source = LEGACY_CHECK if legacy else PREVIOUS_CHECK if previous else BRANCH_CHECK
+    python = "/usr/bin/python3" if legacy or previous else sys.executable
     command = ("set -eu\ncd " + shlex.quote(str(ROOT)) + "\n"
                'head=$(/usr/bin/git rev-parse --verify HEAD)\n'
-               '/usr/bin/python3 -I -S -c ' + shlex.quote(source) + ' "$head"\n'
+               + shlex.quote(python) + ' -I -S -c ' + shlex.quote(source) + ' "$head"\n'
                'test "$(/usr/bin/git symbolic-ref HEAD)" = refs/heads/main\n'
                'dirty=$(/usr/bin/git -c core.fsmonitor=false status --porcelain -uall)\n'
                'test -z "$dirty"\n'

@@ -5,6 +5,7 @@ import io
 import os
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -312,6 +313,12 @@ subprocess.run = fake_run
             with self.assertRaisesRegex(ws.Failure, "вне манифеста"):
                 ws.sessions(self.state, Mock())
         self.assertTrue(all(m == "get" for m, _ in self.calls))
+
+    def test_timer_action_uses_workspace_interpreter(self):
+        command = ws.action()["command"]
+        self.assertIn(shlex.quote(sys.executable) + " -I -S -c ", command)
+        self.assertNotIn("/usr/bin/python3 -I -S -c ", command)
+        self.assertIn("/usr/bin/python3 -I -S -c ", ws.action(previous=True)["command"])
 
     def test_conflicting_titles_block_timer(self):
         ws.sessions(self.state, Mock())
