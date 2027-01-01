@@ -1252,6 +1252,13 @@ class Reconciliation(unittest.TestCase):
         self.replace(workspace, "REPO_ID", 11)
         self.replace(workspace, "binding").return_value = ({}, {})
         self.replace(workspace, "oc")
+        with self.operations() as ops:
+            ops.save(sending="pending-delivery")
+        self.assertRaises(rc.Failure, workspace.tick, self.api, {"enabled": True}, later)
+        self.assertEqual(workspace.pending(), ATTEMPT)
+        self.assertEqual(update.snapshot()[0], rc.merge_owner(ATTEMPT, effect))
+        with self.operations() as ops:
+            ops.save(sending=None)
         with rc.directory(self.target):
             before = rc.Store("github-operations").snapshot()[0]
         self.assertEqual(workspace.tick(self.api, {"enabled": True}, later), "completed")
