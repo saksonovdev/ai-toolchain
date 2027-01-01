@@ -7,6 +7,8 @@ import re
 import time
 
 from gh_api import RateLimited, TemporaryFailure
+import gh_budget
+import gh_budget_core as budget_core
 from local_config import (FLAGS, MANIFEST, Failure, Store, at, checked, decode, directory, git,
                           require_checkout, storage_errors, unchanged)
 
@@ -174,34 +176,30 @@ def validate_audit(data):
 
 def validate_quota(data):
     message = "Проверьте запись ограничения квоты GitHub."
-    if (not isinstance(data, dict) or set(data) != {"schema_version", "observed_at", "scopes"}
-            or type(data.get("schema_version")) is not int or data["schema_version"] != QUOTA_SCHEMA
-            or not nonnegative(data.get("observed_at")) or not isinstance(data.get("scopes"), dict)):
-        raise Failure(message)
-    for scope, entry in data["scopes"].items():
-        if (not isinstance(scope, str) or not isinstance(entry, dict)
-                or set(entry) != {"until", "role", "reason"}
-                or not nonnegative(entry.get("until"))
-                or not (entry.get("role") is None or entry.get("role") in ROLES)
-                or entry.get("reason") not in REASONS):
-            raise Failure(message)
+    try:
+        budget_core.migrate(data, data.get("observed_at", 0) if isinstance(data, dict) else 0)
+    except budget_core.BudgetError:
+        raise Failure(message) from None
     return data
 
 
 def binding_skeleton(cfg, record):
     repository = cfg["repository"]
-    return {
-        "binding_version": 1,
-        "manifest_schema": cfg["schema_version"],
-        "repo": record["repo"],
-        "repo_id": record["repo_id"],
-        "owner_id": record["owner_id"],
-        "visibility": record["visibility"],
-        "origin": record["origin"],
-        "workstation": cfg["workstation"],
-        "app_ids": dict(record["app_ids"]),
-        "bots": {role: dict(record["bots"][role]) for role in ROLES},
-    }
+    try:
+        return {
+            "binding_version": 1,
+            "manifest_schema": cfg["schema_version"],
+            "repo": record["repo"],
+            "repo_id": record["repo_id"],
+            "owner_id": record["owner_id"],
+            "visibility": record["visibility"],
+            "origin": record["origin"],
+            "workstation": cfg["workstation"],
+            "app_ids": dict(record["app_ids"]),
+            "bots": {role: dict(record["bots"][role]) for role in ROLES},
+        }
+    except (KeyError, TypeError, AttributeError):
+        raise Failure("Проверьте привязку GitHub Apps.") from None
 
 
 def app_facts(facts):
@@ -319,73 +317,12 @@ def invalidate(*, now=None):
 
 
 def require_unrestricted(*, now=None):
-    now = int(time.time()) if now is None else int(now)
-    with trusted():
-        raw, _ = raw_snapshot(Store(QUOTA_SERVICE))
-    data = decode_old(raw, validate_quota)
-    if data is None:
-        return
-    if now < data["observed_at"]:
-        raise Failure("Часы рабочего места откатились. Проверка приватности остановлена.")
-    entry = data["scopes"].get(SCOPE)
-    if not entry or entry["until"] <= now:
-        return
-    role = entry["role"]
-    message = "Достигнут лимит анонимных запросов GitHub"
-    if role:
-        message += f" (роль {role})"
-    message += f". Следующая проверка после {utc(entry['until'])}."
-    error = TemporaryFailure if entry["reason"] == "temporary" else RateLimited
-    failure = error(message, entry["until"])
-    failure.role = role
-    raise failure
+    gh_budget.require_restriction(SCOPE, now=now)
 
 
 def record_restriction(until, *, role, reason, now=None):
-    now = int(time.time()) if now is None else int(now)
-    if not positive(until) or role not in (None, *ROLES) or reason not in REASONS:
-        raise Failure("Проверьте параметры ограничения квоты GitHub.")
-    with trusted():
-        store = Store(QUOTA_SERVICE)
-        with store.locked() as lock:
-            raw, previous = raw_snapshot(store)
-            old = decode_old(raw, validate_quota)
-            if old is not None and old["observed_at"] > now:
-                raise Failure("Часы рабочего места откатились. Ограничение не записано.")
-            observed = max(now, old["observed_at"] if old is not None else 0)
-            scopes = dict(old["scopes"]) if old is not None else {}
-            current = scopes.get(SCOPE)
-            if current and current["until"] > until:
-                until, role, reason = current["until"], current["role"], current["reason"]
-            elif current and current["until"] == until and current["reason"] == "temporary" and reason != "temporary":
-                role, reason = current["role"], current["reason"]
-            scopes[SCOPE] = {"until": until, "role": role, "reason": reason}
-            data = {"schema_version": QUOTA_SCHEMA, "observed_at": observed, "scopes": scopes}
-            validate_quota(data)
-            _save(store, lock, previous, data)
+    gh_budget.record_restriction(SCOPE, until, role=role, reason=reason, now=now)
 
 
 def clear_restriction(*, now=None):
-    now = int(time.time()) if now is None else int(now)
-    with trusted():
-        store = Store(QUOTA_SERVICE)
-        with store.locked() as lock:
-            raw, previous = raw_snapshot(store)
-            old = decode_old(raw, validate_quota)
-            if old is None:
-                if raw is None:
-                    return
-                data = {"schema_version": QUOTA_SCHEMA, "observed_at": now, "scopes": {}}
-                validate_quota(data)
-                _save(store, lock, previous, data)
-                return
-            if old["observed_at"] > now:
-                raise Failure("Часы рабочего места откатились. Состояние квоты не изменено.")
-            if SCOPE not in old["scopes"] and old["observed_at"] >= now:
-                return
-            scopes = dict(old["scopes"])
-            scopes.pop(SCOPE, None)
-            data = {"schema_version": QUOTA_SCHEMA, "observed_at": max(now, old["observed_at"]),
-                    "scopes": scopes}
-            validate_quota(data)
-            _save(store, lock, previous, data)
+    gh_budget.clear_restriction(SCOPE, now=now)

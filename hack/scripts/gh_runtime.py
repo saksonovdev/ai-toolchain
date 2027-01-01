@@ -30,6 +30,8 @@ from http_transport import connection
 from gh_api import API, Forbidden, PrivacyViolation, RateLimited, Rejected, TemporaryFailure
 import gh_approvers
 import gh_audit
+import gh_budget
+import gh_budget_core
 
 
 ACCOUNT = b"github-app-private-key"
@@ -44,6 +46,11 @@ CONFIRM = ("GH_APPS_CONFIRM_ID", "GH_APPS_CONFIRM_VISIBILITY")
 MERGE_READ = {"checks": "read", "statuses": "read", "administration": "read"}
 REVIEW_WRITE = {"checks": "write"}
 WORKFLOWS_WRITE = {"workflows": "write"}
+ACTIONS_READ = {"actions": "read"}
+RELEASE_READ = {"checks": "read", "administration": "read"}
+TICK_READ = {"checks": "read", **ACTIONS_READ}
+ROLE_EXTRA = {"develop": {**MERGE_READ, **WORKFLOWS_WRITE, **ACTIONS_READ},
+              "code-review": {**REVIEW_WRITE}}
 RELEASE = ("release-check", "release-prepare", "release-publish")
 WORKFLOW = (*RELEASE, "approvers", "queue", "backlog-issues", "issue", "preview-issue", "create-issue", "pause", "resume",
             "manage-issue", "assign", "commit", "push", "pr", "request-review", "review", "issue-resolve-thread", "merge")
@@ -548,8 +555,30 @@ class GitHub:
         if not cafile and not capath:
             raise Failure("Не найдено штатное хранилище корневых сертификатов Python.")
         self.tls.load_verify_locations(cafile=cafile, capath=capath)
+        self.budget = gh_budget.Budget()
 
-    def call(self, step, method, path, credential, expected=200, payload=None, *, page=False):
+    def budget_scope(self, base, path):
+        return gh_budget.scope_for_path(base, path)
+
+    def reserve_budget(self, scope, *, role=None):
+        budget = getattr(self, "budget", None)
+        if budget is None:
+            return None
+        return budget.reserve(scope, role=role)
+
+    def release_budget(self, reservation):
+        budget = getattr(self, "budget", None)
+        if budget is not None and reservation is not None:
+            budget.release(reservation)
+
+    def record_budget_restriction(self, scope, until, *, role=None):
+        budget = getattr(self, "budget", None)
+        if budget is None:
+            return
+        budget.record_restriction(scope, until, role=role, reason="rate-limited")
+
+    def call(self, step, method, path, credential, expected=200, payload=None, *,
+             page=False, scope=None, reservation=None, role=None):
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2026-03-10",
@@ -561,6 +590,29 @@ class GitHub:
         if payload is not None:
             body = json.dumps(payload, allow_nan=False).encode("ascii")
             headers["Content-Type"] = "application/json"
+        if reservation is not None:
+            reservation.role = reservation.role or role
+        budget = getattr(self, "budget", None)
+        if budget is not None:
+            if scope is None:
+                raise Failure("Не указана область бюджета запросов GitHub.")
+            if reservation is None:
+                reservation = self.reserve_budget(scope, role=role)
+            reservation.sent = True
+            reservation.scope = scope
+            reservation.data["scope"] = scope
+        recorded = False
+
+        def complete(meta):
+            nonlocal recorded
+            if reservation is None or recorded:
+                return
+            recorded = True
+            payload = dict(meta)
+            if payload.get("role") is None:
+                payload["role"] = role
+            return budget.complete(reservation, payload)
+
         # http.client не перенаправляет запросы и не читает настройки gh.
         self.last_meta = None
         try:
@@ -569,13 +621,24 @@ class GitHub:
                 response = conn.getresponse()
                 remaining = response.getheader("X-RateLimit-Remaining")
                 reset = response.getheader("X-RateLimit-Reset")
+                limit = response.getheader("X-RateLimit-Limit")
+                retry = response.getheader("Retry-After")
+                remaining_value = (int(remaining) if isinstance(remaining, str)
+                                   and re.fullmatch(r"[0-9]{1,10}", remaining) else None)
+                reset_value = (int(reset) if isinstance(reset, str)
+                               and re.fullmatch(r"[0-9]{1,10}", reset) else None)
+                limit_value = (int(limit) if isinstance(limit, str)
+                               and re.fullmatch(r"[0-9]{1,10}", limit) else None)
                 self.last_meta = {
                     "status": response.status,
-                    "remaining": (int(remaining) if isinstance(remaining, str)
-                                  and re.fullmatch(r"[0-9]{1,10}", remaining) else None),
-                    "reset": (int(reset) if isinstance(reset, str)
-                              and re.fullmatch(r"[0-9]{1,10}", reset) else None),
+                    "remaining": remaining_value,
+                    "reset": reset_value,
+                    "limit": limit_value,
                 }
+                meta = {"status": response.status, "remaining": remaining_value,
+                        "reset": reset_value, "limit": limit_value,
+                        "retry_after": retry if isinstance(retry, str) else None,
+                        "until": 0}
                 if response.status != expected:
                     message = f"{step}: неожиданный HTTP {response.status} от GitHub."
                     deadline = retry_deadline(response)
@@ -583,10 +646,20 @@ class GitHub:
                     if hint:
                         failure = RateLimited(message + hint, deadline)
                         failure.status = response.status
+                        entry = complete({**meta, "kind": "rate_limited", "until": deadline})
+                        if deadline <= 0 and isinstance(entry, dict) and entry.get("until"):
+                            until = entry["until"]
+                            failure = RateLimited(
+                                f"{failure} Следующая проверка после {gh_budget_core.utc(until)}. "
+                                f"Остаток: {entry.get('remaining') if entry.get('remaining') is not None else 'неизвестен'} "
+                                f"(источник: {entry.get('source', 'none')}).",
+                                until)
+                            failure.status = response.status
                         raise failure
                     if 500 <= response.status < 600:
                         failure = TemporaryFailure(message, deadline)
                         failure.status = response.status
+                        complete({**meta, "kind": "temporary", "until": deadline})
                         raise failure
                     if (method == "POST" and response.status == 403
                             and (path.endswith("/assignees") or path == "/graphql")):
@@ -596,11 +669,14 @@ class GitHub:
                                 and "errors" not in reason):
                             failure = Forbidden(message)
                             failure.status = response.status
+                            complete({**meta, "kind": "denied"})
                             raise failure
                     error = Rejected if method == "POST" and response.status == 422 else Failure
                     failure = error(message)
                     failure.status = response.status
+                    complete({**meta, "kind": "denied"})
                     raise failure
+                complete({**meta, "kind": "success"})
                 if expected == 404:
                     return None
                 links = [value for key, value in response.getheaders() if key.lower() == "link"]
@@ -627,10 +703,15 @@ class GitHub:
                 raise ValueError
             return result
         except Failure as exc:
+            if reservation is not None and not recorded:
+                complete({"kind": "temporary" if isinstance(exc, TemporaryFailure) else "denied",
+                          "until": getattr(exc, "until", 0), "status": getattr(exc, "status", None)})
             if temporary_network_error(getattr(exc, "transport_error", None)):
                 raise TemporaryFailure(str(exc)) from None
             raise
         except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+            if reservation is not None and not recorded:
+                complete({"kind": "temporary", "until": 0, "status": None})
             if temporary_network_error(exc):
                 raise TemporaryFailure(f"{step}: временная ошибка сети GitHub.") from None
             raise Failure(f"{step}: ошибка соединения или формата ответа GitHub.") from None
@@ -691,39 +772,72 @@ def reject_public_app(app):
         raise PrivacyViolation("Приложение не подтверждено как приватное.")
 
 
+def scoped_call(api, scope, role, step, method, path, credential, **kwargs):
+    if getattr(api, "budget", None) is not None:
+        kwargs.setdefault("scope", scope)
+        kwargs.setdefault("role", role)
+    return api.call(step, method, path, credential, **kwargs)
+
+
 def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=False, review=False,
-                audit=False, facts=None):
+                audit=False, facts=None, required=None):
     app_id = int(cfg["apps"][role]["app_id"])
-    rights = ROLES[role]
+    base = dict(ROLES[role])
+    optional = dict(ROLE_EXTRA[role])
     jwt = app_jwt(app_id, pem)
-    app = api.call("Приложение", "GET", "/app", jwt)
+    app_scope = gh_budget.app_scope(app_id)
+    app = scoped_call(api, app_scope, role, "Приложение", "GET", "/app", jwt)
     slug = app.get("slug")
     if not positive_id(app.get("id")) or app["id"] != app_id:
         raise PrivacyViolation("GitHub вернул приложение с другим App ID.")
     granted = app.get("permissions")
-    optional = {**MERGE_READ, **WORKFLOWS_WRITE} if role == "develop" else REVIEW_WRITE
-    if (not isinstance(granted, dict) or not rights.items() <= granted.items()
-            or not granted.items() <= {**rights, **optional}.items()):
+    if not isinstance(granted, dict):
         raise Failure("Права приложения не совпадают с правами роли.")
+    if not base.items() <= granted.items():
+        missing = sorted(f"{key}: {value}" for key, value in base.items()
+                         if granted.get(key) != value)
+        raise Failure(
+            f"{role}: для операции нужны права GitHub App: {', '.join(missing)}. "
+            "Владелец выдаёт их отдельным решением; команда новых прав не предоставляет."
+        )
+    if not granted.items() <= {**base, **optional}.items():
+        raise Failure("Права приложения не совпадают с правами роли.")
+    needed = dict(base)
     if review:
-        if role != "code-review" or not target or not REVIEW_WRITE.items() <= granted.items():
+        if role != "code-review" or not target:
             raise Failure("Для публикации ревью проверьте привязку и право Checks: write у code-review.")
-        rights = {**rights, **REVIEW_WRITE}
+        needed.update(REVIEW_WRITE)
     if merge:
-        if role != "develop" or not MERGE_READ.items() <= granted.items():
+        if role != "develop":
             raise Failure("Для merge проверьте права develop: checks, statuses и administration на чтение.")
-        rights = {**rights, **MERGE_READ}
+        needed.update(MERGE_READ)
     if workflows:
-        if role != "develop" or not target or not WORKFLOWS_WRITE.items() <= granted.items():
+        if role != "develop" or not target:
             raise Failure("Для изменения GitHub Actions нужно право Workflows: write у develop.")
-        rights = {**rights, **WORKFLOWS_WRITE}
+        needed.update(WORKFLOWS_WRITE)
+    if required is not None:
+        if (not isinstance(required, dict) or not required
+                or not all(isinstance(k, str) and isinstance(v, str) for k, v in required.items())
+                or not set(required) <= set(optional)):
+            raise Failure("Проверьте права операции GitHub.")
+        needed.update(required)
+    if not needed.items() <= granted.items():
+        missing = sorted(f"{key}: {value}" for key, value in needed.items()
+                         if granted.get(key) != value)
+        raise Failure(
+            f"{role}: для операции нужны права GitHub App: {', '.join(missing)}. "
+            "Владелец выдаёт их отдельным решением; команда новых прав не предоставляет."
+        )
+    rights = needed
     if not matches(SLUG, slug):
         raise Failure("GitHub не подтвердил имя приложения.")
     reject_public_app(app)
 
     repository = cfg["repository"]
     repo = f"{repository['owner']}/{repository['name']}"
-    installation = api.call(f"Установка для {repo}", "GET", f"/repos/{repo}/installation", jwt)
+    installation = scoped_call(
+        api, app_scope, role, f"Установка для {repo}", "GET",
+        f"/repos/{repo}/installation", jwt)
     installation_id = installation.get("id")
     account = installation.get("account")
     login = account.get("login") if isinstance(account, dict) else None
@@ -744,7 +858,8 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
     app_path = f"/apps/{slug}"
     if audit:
         try:
-            api.call("Публичная доступность приложения", "GET", app_path, None, expected=404)
+            scoped_call(api, gh_budget.ANONYMOUS, role, "Публичная доступность приложения",
+                        "GET", app_path, None, expected=404)
         except TemporaryFailure:
             raise
         except Failure as exc:
@@ -758,8 +873,9 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
                 "reset": meta.get("reset") if type(meta.get("reset")) is int else None,
             }
     scope_request = {"repository_ids": [target["repo_id"]]} if target else {"repositories": [repository["name"]]}
-    minted = api.call(
-        "Токен установки", "POST", f"/app/installations/{installation_id}/access_tokens", jwt,
+    minted = scoped_call(
+        api, app_scope, role, "Токен установки", "POST",
+        f"/app/installations/{installation_id}/access_tokens", jwt,
         expected=201, payload={**scope_request, "permissions": rights},
     )
     if minted.get("permissions") != rights or minted.get("repository_selection", "selected") != "selected":
@@ -767,11 +883,14 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
     token = minted.get("token")
     if not isinstance(token, str) or not re.fullmatch(r"ghs_[A-Za-z0-9_.-]{1,8192}", token):
         raise Failure("GitHub не вернул токен установки ожидаемого формата.")
-    private_app = api.call("Видимость приложения для установки", "GET", app_path, token)
+    install_scope = gh_budget.installation_scope(installation_id)
+    private_app = scoped_call(api, install_scope, role, "Видимость приложения для установки",
+                              "GET", app_path, token)
     reject_public_app(private_app)
     if not positive_id(private_app.get("id")) or private_app["id"] != app_id:
         raise PrivacyViolation("Не удалось подтвердить видимость приложения для установки.")
-    scope = api.call("Область токена", "GET", "/installation/repositories?per_page=2", token)
+    scope = scoped_call(api, install_scope, role, "Область токена", "GET",
+                        "/installation/repositories?per_page=2", token)
     repos = scope.get("repositories")
     count = scope.get("total_count")
     if type(count) is not int or count != 1 or not isinstance(repos, list) or len(repos) != 1:
@@ -805,7 +924,8 @@ def verify_role(api, cfg, role, pem, *, target=None, merge=False, workflows=Fals
             or owner["id"] != account["id"] or owner["id"] != target.get("owner_id", owner["id"])
             or not isinstance(owner.get("login"), str) or owner["login"].lower() != repository["owner"]):
         raise Failure("Проверьте ID репозитория и владельца. Нужна личная учётная запись.")
-    bot = api.call("Бот приложения", "GET", f"/users/{slug}%5Bbot%5D", token)
+    bot = scoped_call(api, install_scope, role, "Бот приложения", "GET",
+                      f"/users/{slug}%5Bbot%5D", token)
     if (bot.get("type") != "Bot" or not positive_id(bot.get("id"))
             or not isinstance(bot.get("login"), str) or bot["login"].lower() != slug.lower() + "[bot]"):
         raise Failure("Не удалось подтвердить бота. Проверьте GitHub App.")
@@ -1177,9 +1297,12 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
                 raise Failure(f"{role}: запись Keychain не найдена.")
             client = GitHub()
             try:
-                _, _, _, token = verify_role(client, cfg, role, pem, target=record,
-                                             merge=command == "merge", workflows=workflows,
-                                             review=command == "review", audit=False, facts=facts)
+                verify_args = dict(target=record, merge=command == "merge",
+                                   workflows=workflows, review=command == "review",
+                                   audit=False, facts=facts)
+                if command in RELEASE:
+                    verify_args["required"] = RELEASE_READ
+                _, _, _, token = verify_role(client, cfg, role, pem, **verify_args)
             except Failure as exc:
                 if isinstance(exc, PrivacyViolation):
                     gh_audit.invalidate()
@@ -1201,7 +1324,10 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
         if role is not None and facts:
             gh_audit.require_role_facts(confirmation, role, facts)
 
-    api = API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard)
+    budget_base = (f"installation:{facts['installation_id']}"
+                   if isinstance(facts.get("installation_id"), int) else None)
+    api = API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard,
+              budget_base=budget_base, budget_role=role)
     try:
         if command in ("assign", "commit", "push", "pr", "request-review", "review",
                        "issue-resolve-thread", "merge"):
@@ -1241,6 +1367,8 @@ def invoke(command):
         else:
             print("develop и code-review: доступ к одному приватному репозиторию подтверждён. "
                   "Для новых команд повторите gh:apps:connect с подтверждением ID и видимости.")
+        for line in gh_budget.describe():
+            print(line)
     elif command == "audit":
         record = audit_apps()
         print(f"develop и code-review: аудит приватности подтверждён {record['repo']}, "

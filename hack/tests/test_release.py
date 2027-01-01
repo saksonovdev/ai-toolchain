@@ -44,6 +44,8 @@ class ReleaseTests(unittest.TestCase):
         if path == ROOT + "/issues/11":
             return {"number": 11, "comments": len(self.comments), "labels": [], "updated_at": "t",
                     "state": "closed", "state_reason": "completed"}
+        if path == ROOT + f"/commits/{TIP}/check-runs?per_page=100":
+            return self.runs
         self.assertEqual(path, ROOT + "/branches/main")
         return {"commit": {"sha": TIP}, "protected": True,
                 "protection": {"required_status_checks": {"checks": [

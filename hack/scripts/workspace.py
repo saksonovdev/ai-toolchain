@@ -100,14 +100,16 @@ def binding():
     return cfg, record
 
 
-def api(cfg, record, *, require_audit=False):
+def api(cfg, record, *, require_audit=False, required=None):
     facts = {}
     with gh.Keychain() as kc:
         client = gh.GitHub()
         key = kc.query(cfg["apps"]["develop"]["credentials"]["macos_keychain"]["service"])
         try:
-            token = gh.verify_role(client, cfg, "develop", key, target=record,
-                                   audit=False, facts=facts)[3]
+            verify_args = dict(target=record, audit=False, facts=facts)
+            if required is not None:
+                verify_args["required"] = required
+            token = gh.verify_role(client, cfg, "develop", key, **verify_args)[3]
         except gh.Failure as exc:
             if isinstance(exc, gh.PrivacyViolation):
                 gh_audit.invalidate()
@@ -127,7 +129,10 @@ def api(cfg, record, *, require_audit=False):
         confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
         gh_audit.require_role_facts(confirmation, "develop", facts)
 
-    return gh.API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard)
+    budget_base = (f"installation:{facts['installation_id']}"
+                   if isinstance(facts.get("installation_id"), int) else None)
+    return gh.API(record, client, token, approvers=cfg.get("approvers", []), write_guard=write_guard,
+                  budget_base=budget_base, budget_role="develop")
 
 
 def oc_page(method, path, body=None):
@@ -229,7 +234,8 @@ def sessions(state, save, roles=ROLES):
         save()
 
 
-BRANCH_CHECK = Path(__file__).with_name("branch-check.py").read_text()
+BRANCH_CHECK = (Path(__file__).with_name("gh_budget_core.py").read_text()
+                + "\n" + Path(__file__).with_name("branch-check.py").read_text())
 LEGACY_CHECK = """import json, sys, urllib.request
 url = 'https://api.github.com/repos/saksonovdev/ai-toolchain/branches/main'
 with urllib.request.urlopen(url, timeout=20) as response:
@@ -242,11 +248,115 @@ if (branch['name'] != 'main' or branch['protected'] is not True
 """
 
 
-def action(legacy=False):
+PREVIOUS_CHECK = r'''"""Автономная проверка для встраивания в таймер. Только стандартная библиотека."""
+
+from email.utils import parsedate_to_datetime
+import errno
+import fcntl
+import http.client
+import json
+import os
+import re
+import socket
+import stat
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def deadline(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        headers = exc.headers or {}
+        exhausted = headers.get("X-RateLimit-Remaining") == "0"
+        retry = headers.get("Retry-After", "")
+        until = None
+        if re.fullmatch("[0-9]{1,10}", retry):
+            until = int(time.time()) + int(retry)
+        elif retry:
+            try:
+                date = parsedate_to_datetime(retry)
+                if date.tzinfo:
+                    until = int(date.timestamp())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+        if exc.code == 403 and not exhausted and until is None:
+            return None
+        if exc.code in (403, 429) or 500 <= exc.code < 600:
+            reset = headers.get("X-RateLimit-Reset", "")
+            return max(until or 0, int(reset) if exhausted and re.fullmatch("[0-9]{1,10}", reset) else 0)
+        return None
+    cause = getattr(exc, "reason", exc)
+    if (isinstance(cause, (ConnectionError, TimeoutError, http.client.IncompleteRead))
+            or isinstance(cause, OSError) and cause.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH)
+            or isinstance(cause, socket.gaierror) and cause.errno == socket.EAI_AGAIN):
+        return 0
+    return None
+
+
+def probe():
+    url = "https://api.github.com/repos/saksonovdev/ai-toolchain/branches/main"
+    with urllib.request.urlopen(url, timeout=20) as response:
+        if response.url != url:
+            sys.exit("GitHub перенаправил запрос")
+        branch = json.load(response)
+    if (branch["name"] != "main" or branch["protected"] is not True
+            or branch["commit"]["sha"] != sys.argv[1]):
+        sys.exit("Проверьте SHA и защиту main на GitHub")
+
+
+def check():
+    directory = os.open(".git", os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = os.open("availability-main.json", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                 0o600, dir_fd=directory)
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_nlink != 1 or info.st_mode & 0o077):
+        sys.exit("Проверьте файл ожидания main")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with os.fdopen(fd, "r+") as stream:
+        raw = stream.read(1024)
+        state = json.loads(raw) if raw else [0, 0]
+        if (type(state) is not list or len(state) != 2 or len(raw) == 1024
+                or not all(type(v) is int and v >= 0 for v in state)):
+            sys.exit("Сверьте состояние ожидания main")
+        errors, until = state
+        if time.time() < until:
+            sys.exit("Ожидание GitHub до " + str(until))
+        try:
+            probe()
+        except (OSError, http.client.HTTPException) as exc:
+            limit = deadline(exc)
+            if limit is None:
+                sys.exit("Сверьте права и доступность GitHub")
+            until = max(limit, int(time.time()) + (900, 1800, 3600)[min(errors, 2)])
+            errors += 1
+        else:
+            if not errors:
+                return
+            errors, until = 0, 0
+        stream.seek(0)
+        json.dump([errors, until], stream)
+        stream.truncate()
+        stream.flush()
+        os.fsync(fd)
+        if errors == 3:
+            print("main: GitHub недоступен после трёх ошибок.", file=sys.stderr)
+        if errors:
+            sys.exit("Ожидание GitHub до " + str(until))
+        print("main: доступ восстановлен.", file=sys.stderr)
+
+
+check()
+'''
+
+
+def action(legacy=False, previous=False):
     # Код проверки хранится в самом таймере, вне проверяемого дерева.
+    source = LEGACY_CHECK if legacy else PREVIOUS_CHECK if previous else BRANCH_CHECK
     command = ("set -eu\ncd " + shlex.quote(str(ROOT)) + "\n"
                'head=$(/usr/bin/git rev-parse --verify HEAD)\n'
-               '/usr/bin/python3 -I -S -c ' + shlex.quote(LEGACY_CHECK if legacy else BRANCH_CHECK) + ' "$head"\n'
+               '/usr/bin/python3 -I -S -c ' + shlex.quote(source) + ' "$head"\n'
                'test "$(/usr/bin/git symbolic-ref HEAD)" = refs/heads/main\n'
                'dirty=$(/usr/bin/git -c core.fsmonitor=false status --porcelain -uall)\n'
                'test -z "$dirty"\n'
@@ -265,11 +375,13 @@ def timer(state, create=False):
     require(len(entries) == 1, "Нужен ровно один таймер. Сверьте OpenCode Automations.")
     item = entries[0]
     legacy = item["action"] == action(legacy=True)
+    previous = item["action"] == action(previous=True)
     require(item["id"] == state.get("timer") and item["sessionID"] == state["Scheduler"]
-            and item["directory"] == str(ROOT) and (legacy or item["action"] == action())
+            and item["directory"] == str(ROOT) and (legacy or previous or item["action"] == action())
             and item["trigger"] == TRIGGER, "Изменились каталог, сессия или команда таймера.")
-    if legacy:
-        print("Обновите действие таймера по docs/WORKSPACE.md для ожидания до входа в CLI.", file=sys.stderr)
+    if legacy or previous:
+        print("Обновите действие таймера по docs/WORKSPACE.md: прежняя проверка main использует анонимный запрос.",
+              file=sys.stderr)
     return item
 
 
@@ -679,7 +791,9 @@ def main(command, lane=flow.PRIMARY):
 
 
 def online(command, cfg, record, sha, lane=flow.PRIMARY):
-    client = api(cfg, record, require_audit=command in ("run", "tick", "retry"))
+    required = gh.TICK_READ if command == "tick" else (
+        {"checks": "read"} if command == "run" else None)
+    client = api(cfg, record, require_audit=command in ("run", "tick", "retry"), required=required)
     if command == "checkout":
         require(flow.protected_main(client) == sha)
         return {"sha": sha, "repo_id": REPO_ID, "status": "clean"}
@@ -712,7 +826,8 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
                     and binding() == (cfg, record))
             return lambda saved: launch(saved, cfg, reuse=bool(expected), issue=view["issue"])
 
-        return flow.handle(client, "implement-issue", {}, preflight=preflight, refresh=lambda: api(cfg, record),
+        return flow.handle(client, "implement-issue", {}, preflight=preflight,
+                           refresh=lambda: api(cfg, record, required={"checks": "read"}),
                            confirm_result=reconciliation.confirm_merge, lane=lane,
                            retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
     return state

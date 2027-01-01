@@ -111,22 +111,86 @@ class WorkspaceTest(unittest.TestCase):
             root = Path(d).resolve()
             env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, env=env, check=True)
+            (root / ".gitignore").write_text("/.local/\n", encoding="utf-8")
             script = root / "hack/scripts/python-cli.sh"
             script.parent.mkdir(parents=True)
             script.write_text("touch called\n")
+            for directory in (root / ".local", root / ".local/config", root / ".local/config/github"):
+                directory.mkdir(mode=0o700, exist_ok=True)
+            manifest = root / ".local/config/github/manifest.json"
+            manifest.write_text(json.dumps({
+                "schema_version": 2,
+                "repository": {"owner": "saksonovdev", "name": "ai-toolchain"},
+                "workstation": "test-mac",
+                "apps": {
+                    "develop": {"app_id": "11"},
+                    "code-review": {"app_id": "12", "credentials": {"macos_keychain": {
+                        "service": "gh/saksonovdev/ai-toolchain/code-review/test-mac/key-01",
+                        "account": "github-app-private-key"}}},
+                },
+                "context": {"workflow": {
+                    "repo": "saksonovdev/ai-toolchain", "repo_id": 1483171763,
+                    "owner_id": 226251363, "visibility": "public",
+                    "app_ids": {"develop": "11", "code-review": "12"},
+                }},
+            }))
+            manifest.chmod(0o600)
             subprocess.run(["git", "add", "."], cwd=root, env=env, check=True)
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.com",
                             "commit", "-qm", "test"], cwd=root, env=env, check=True)
             sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True).strip()
             for remote, protected, ok in [("0" * 40, True, False), (sha, False, False), (sha, True, True)]:
-                stub = f"""import io, urllib.request
-response = io.BytesIO(b'{{"name":"main","protected":{str(protected).lower()},"commit":{{"sha":"{remote}"}}}}')
-def fake(url, timeout):
-    response.url = url
+                stub = f"""import io, json, subprocess, urllib.request
+class Headers:
+    def __init__(self, values):
+        self.values = values
+    def get(self, name):
+        return self.values.get(name)
+class Response:
+    def __init__(self, url, status, body):
+        self.url = url
+        self.status = status
+        self.headers = Headers({{"X-RateLimit-Remaining": "40", "X-RateLimit-Limit": "60",
+                              "X-RateLimit-Reset": str(int(__import__('time').time()) + 3600)}})
+        self.payload = json.dumps(body).encode()
+    def read(self, limit=-1):
+        return self.payload
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+responses = [
+    Response("https://api.github.com/repos/saksonovdev/ai-toolchain/installation", 200,
+             {{"id": 200, "app_id": 12, "repository_selection": "selected", "suspended_at": None,
+               "permissions": {{"metadata": "read", "contents": "read"}},
+               "account": {{"login": "saksonovdev", "id": 226251363, "type": "User"}}}}),
+    Response("https://api.github.com/app/installations/200/access_tokens", 201,
+             {{"token": "ghs_test", "permissions": {{"metadata": "read", "contents": "read"}},
+               "repository_selection": "selected"}}),
+    Response("https://api.github.com/repos/saksonovdev/ai-toolchain/branches/main", 200,
+             {{"name": "main", "protected": {str(protected)},
+               "commit": {{"sha": "{remote}"}}}}),
+]
+def fake_urlopen(request, timeout=None):
+    url = request.full_url if hasattr(request, "full_url") else request
+    response = responses.pop(0)
     return response
-urllib.request.urlopen = fake
+urllib.request.urlopen = fake_urlopen
+class Completed:
+    returncode = 0
+    stdout = b"signature"
+def fake_run(*args, **kwargs):
+    return Completed()
+subprocess.run = fake_run
 """
-                with patch.object(ws, "ROOT", root), patch.object(ws, "BRANCH_CHECK", stub + ws.BRANCH_CHECK):
+                source = ws.BRANCH_CHECK
+                source = source.replace(
+                    "def read_pem(service):\n",
+                    'def read_pem(service):\n'
+                    '    return b"-----BEGIN PRIVATE KEY-----\\nFAKE\\n-----END PRIVATE KEY-----\\n"\n\n'
+                    'def _unused_read_pem(service):\n', 1)
+                source = stub + source
+                with patch.object(ws, "ROOT", root), patch.object(ws, "BRANCH_CHECK", source):
                     command = ws.action()["command"]
                 result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -261,13 +325,15 @@ urllib.request.urlopen = fake
     def test_legacy_action_migration(self):
         ws.sessions(self.state, Mock())
         item = ws.timer(self.state, create=True)
-        item["action"] = ws.action(legacy=True)
-        with patch.object(sys, "stderr") as warnings:
-            ws.timer(self.state)
-            self.assertTrue(warnings.write.called)
-        item["action"]["command"] += " "
-        with self.assertRaises(ws.Failure):
-            ws.timer(self.state)
+        for action in (ws.action(legacy=True), ws.action(previous=True)):
+            with self.subTest(action=action["command"][:40]):
+                item["action"] = action
+                with patch.object(sys, "stderr") as warnings:
+                    ws.timer(self.state)
+                    self.assertTrue(warnings.write.called)
+                item["action"]["command"] += " "
+                with self.assertRaises(ws.Failure):
+                    ws.timer(self.state)
         item["action"] = ws.action()
         self.assertEqual(ws.timer(self.state)["id"], self.state["timer"])
 
