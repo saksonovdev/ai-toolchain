@@ -33,7 +33,8 @@
 
 ## Impact
 
-Книга `src/content/`, оглавление, навигация MkDocs, план `docs/content/BOOK.md`
-и OpenSpec. Внешние проекты `tg-aitool` и `telegram-mcp` не меняются.
+Книга `src/content/`, оглавление, навигация MkDocs, allowlist `.dockerignore`,
+план `docs/content/BOOK.md` и OpenSpec. Внешние проекты `tg-aitool`
+и `telegram-mcp` не меняются.
 Автоматические проверки не обращаются к Telegram и Android-устройству;
 живые шаги требуют отдельной приёмки.

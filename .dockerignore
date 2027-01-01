@@ -26,6 +26,9 @@
 !src/content/models/first-local-answer/README.md
 !src/content/models/first-local-answer/scripts/check-local-answer.sh
 !src/content/models/local-inference/README.md
+!src/content/mobile/README.md
+!src/content/mobile/termux/README.md
+!src/content/mobile/telegram-rikkahub/README.md
 !src/content/practical/README.md
 !src/content/practical/acp/README.md
 !src/content/practical/llm-subscriptions/README.md
