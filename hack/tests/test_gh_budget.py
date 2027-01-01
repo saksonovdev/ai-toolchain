@@ -263,6 +263,70 @@ class BudgetTests(unittest.TestCase):
             with self.assertRaises(Failure):
                 budget.reserve("installation:100:rest")
 
+    def test_snapshot_reads_time_after_state_and_rejects_real_rollback(self):
+        with checkout():
+            budget = gh_budget.Budget()
+            with patch.object(gh_budget.time, "time", return_value=self.now):
+                budget.reserve("installation:100:rest")
+            clock = {"now": self.now}
+            original = budget.store.snapshot
+
+            def snapshot():
+                data, previous = original()
+                data = deepcopy(data)
+                data["observed_at"] = self.now + 1
+                clock["now"] = self.now + 1
+                return data, previous
+
+            with patch.object(budget.store, "snapshot", side_effect=snapshot), \
+                    patch.object(gh_budget.time, "time", side_effect=lambda: clock["now"]):
+                state = budget.snapshot()
+            self.assertEqual(state["observed_at"], self.now + 1)
+            path = quota_file()
+            data = json.loads(path.read_text())
+            data["observed_at"] = self.now + 5
+            path.write_text(json.dumps(data))
+            with patch.object(gh_budget.time, "time", return_value=self.now), \
+                    self.assertRaisesRegex(Failure, "откатились"):
+                budget.snapshot()
+
+    def test_branch_check_completes_with_current_time(self):
+        path = Path(__file__).resolve().parents[1] / "scripts" / "branch-check.py"
+        source = path.read_text().rsplit("\ntry:\n    check()", 1)[0]
+        namespace = {"__name__": "branch_check"}
+        exec(compile(source, str(path), "exec"), namespace)
+        calls = []
+
+        def reserve(scope, now):
+            calls.append(("reserve", now))
+            return {"id": "reservation"}
+
+        def complete(reservation, outcome, now):
+            calls.append(("complete", now))
+            return {}
+
+        class Response:
+            url = "https://api.github.com/check"
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit=-1):
+                return b"{}"
+
+        namespace["budget_reserve"] = reserve
+        namespace["budget_complete"] = complete
+        with patch.object(namespace["urllib"].request, "urlopen", return_value=Response()), \
+                patch.object(namespace["time"], "time", side_effect=[1000, 1001]):
+            result = namespace["api_call"]("Проверка", "GET", "/check", None, "anonymous:api.github.com")
+        self.assertEqual(result, {})
+        self.assertEqual(calls, [("reserve", 1000), ("complete", 1001)])
+
     def test_stale_probe_after_crash_is_not_refunded(self):
         with checkout():
             budget = gh_budget.Budget()

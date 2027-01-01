@@ -179,9 +179,9 @@ class Budget:
             reservation.completed = True
 
     def snapshot(self, now=None):
-        now = int(time.time()) if now is None else int(now)
         with trusted():
             data, _ = self.store.snapshot()
+            now = int(time.time()) if now is None else int(now)
             if data is None:
                 return core.new_state(now)
             try:

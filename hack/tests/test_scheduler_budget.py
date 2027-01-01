@@ -213,6 +213,14 @@ class SchedulerBudget(unittest.TestCase):
             notify.assert_not_called()
         self.assertEqual(flow.clean_main(self.api), self.base)
 
+    def test_observations_available_uses_fresh_snapshot_time(self):
+        budget = self.server.budget = gh_budget.Budget()
+        scope = "installation:42:rest"
+        budget.complete(budget.reserve(scope), dict(kind="success", remaining=1000, reset=NOW + 600))
+        with patch.object(budget, "snapshot", wraps=budget.snapshot) as snapshot:
+            self.assertTrue(workspace.observations_available(self.api))
+            snapshot.assert_called_once_with()
+
     def test_cycle(self):
         self.react(issues.OWNER)
         server = self.server
