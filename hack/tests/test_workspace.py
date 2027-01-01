@@ -493,6 +493,21 @@ subprocess.run = fake_run
         Path(".local/config/github-main-update/manifest.json").unlink()
         self.assertRaisesRegex(ws.Failure, "Утрачен журнал", ws.automation_status, store)
 
+    def test_restored_task_visible_without_redelivery(self):
+        self.setup_status()
+        attempt = dict(issue=7, attempt="a" * 32)
+        with patch.object(ws, "pending", side_effect=[None, attempt, attempt]), \
+                patch.object(ws, "tick", return_value="restored") as tick, \
+                patch.object(ws.diagnostics, "worker", return_value=({"status": "idle"}, {"status": "unknown"})), \
+                patch.object(ws, "notify") as notify:
+            result = ws.configure("tick", None, "abc")
+            self.assertEqual(result["step"], "restored")
+            self.assertEqual(result["task"], dict(issue=7, status="in-progress"))
+            self.assertEqual(result["worker"]["status"], "idle")
+            self.assertEqual(ws.configure("status", None, "abc")["task"], result["task"])
+            tick.assert_called_once()
+            notify.assert_not_called()
+
     def test_status_then_tick(self):
         self.setup_status()
         calls = []

@@ -485,7 +485,7 @@ def labeled(api, section, role):
                 and gh_pr.bot(api, events[-1]["actor"], "develop"))
 
 
-def ci_step(api, data, checks):
+def ci_step(api, data, checks, *, verify_refs=False):
     lint = [r for r in checks if r["name"].casefold() == "lint"]
     require(len({number(r["id"]) for r in checks}) == len(checks)
             and all(r["head_sha"] == data["sha"] for r in checks)
@@ -509,9 +509,15 @@ def ci_step(api, data, checks):
             "Неоднозначные запуски CI. Сверьте события push и pull_request.")
     jobs = {number(r["check_suite"]["id"]): r for r in lint}
     require(len(jobs) == len(lint) and jobs.keys() <= suites.keys(), UNKNOWN)
+    if verify_refs:
+        require(any(w["event"] == "pull_request" for w in workflows), UNKNOWN)
     for suite, workflow in suites.items():
         if workflow["event"] == "pull_request":
             require([p["number"] for p in workflow["pull_requests"]] == [data["pr"]], UNKNOWN)
+            if verify_refs:
+                target = workflow["pull_requests"][0]
+                require(target["head"]["sha"] == data["sha"] and target["base"]["sha"] == data["base_sha"],
+                        UNKNOWN)
         if suite in jobs:
             job = jobs[suite]
             require(job["details_url"] == f"https://github.com/{api.repo}/actions/runs/"

@@ -76,8 +76,11 @@ class GitHubTest(unittest.TestCase):
                           conclusion="success", head_sha=HEAD) for i in (10, 11)]
         self.runs.append(dict(id=13, name="code-review", app=dict(id=4), status="in_progress",
                               head_sha=HEAD, conclusion=None, external_id=diag.gh_review.external_id(self.api, self.row)))
+        self.workflows = []
 
         def get(path):
+            if "/actions/runs?" in path:
+                return dict(workflow_runs=self.workflows, total_count=len(self.workflows))
             if "/reviews/" in path:
                 return self.review
             if "/check-runs" in path:
@@ -124,12 +127,22 @@ class GitHubTest(unittest.TestCase):
     def test_success_requires_all_jobs_and_matching_review(self):
         self.row["status"] = "success"
         self.runs[-1].update(status="completed", conclusion="success")
-        for run in self.runs[:2]:
+        target = dict(number=8, head=dict(sha=HEAD), base=dict(sha=BASE))
+        for run, event in zip(self.runs[:2], ("push", "pull_request")):
             run["check_suite"] = dict(id=run["id"])
+            workflow = run["id"] + 30
+            run["details_url"] = f"https://github.com/org/project/actions/runs/{workflow}/job/{run['id']}"
+            self.workflows.append(dict(id=workflow, check_suite_id=run["id"], path=".github/workflows/ci.yml",
+                                       event=event, head_sha=HEAD, head_branch="ai/7", status="completed",
+                                       conclusion="success", head_repository=dict(id=1), repository=dict(id=1),
+                                       pull_requests=[target] if event == "pull_request" else []))
         self.assertEqual(self.read()["ci"]["status"], "unknown")
         self.runs.extend([dict(r, name="tests", id=r["id"] + 10) for r in self.runs[:2]])
-        with patch.object(diag.loop, "ci_step", return_value="merge"):
-            self.assertEqual(self.read()["ci"]["status"], "success")
-            self.runs[2]["external_id"] = "other"
-            self.assertEqual(self.read()["ci"]["status"], "unknown")
-            self.assertEqual(self.read()["review"]["status"], "approved")
+        self.assertEqual(self.read()["ci"]["status"], "success")
+        for side in ("base", "head"):
+            for value in ({}, {"sha": "a" * 40}):
+                with patch.dict(target, {side: value}):
+                    self.assertEqual(self.read()["ci"]["status"], "unknown")
+        self.runs[2]["external_id"] = "other"
+        self.assertEqual(self.read()["ci"]["status"], "unknown")
+        self.assertEqual(self.read()["review"]["status"], "approved")

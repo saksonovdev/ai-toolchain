@@ -778,7 +778,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
             # Подтверждаем выполненное действие до необязательных чтений.
             save()
             cache = {}
-            observed = diagnostics.observe(before, oc, "busy", client=client, base=sha, cache=cache)
+            subject = pending(lane) if result == "restored" else before
+            observed = diagnostics.observe(subject, oc, "busy", client=client, base=sha, cache=cache)
             if before and result in ("completed", "suspended"):
                 observed["task"]["status"] = "completed" if result == "completed" else "blocked"
             if cache or "observations" in state:

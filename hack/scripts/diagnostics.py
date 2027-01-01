@@ -86,7 +86,7 @@ def checks(api, data, row):
         suites = {name: [number(r["check_suite"]["id"]) for r in runs if r["name"] == name]
                   for name in ("lint", "tests")}
         if (sorted(suites["tests"]) == sorted(suites["lint"])
-                and loop.ci_step(api, data, runs) == "merge"):
+                and loop.ci_step(api, data, runs, verify_refs=True) == "merge"):
             overall = "success"
     return status(overall, checks=result)
 
