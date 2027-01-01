@@ -299,8 +299,9 @@ def save_state(state):
         os.close(directory)
 
 
-def budget_reserve(scope, now):
+def budget_reserve(scope):
     with BudgetLock():
+        now = int(time.time())
         state = load_state(now)
         try:
             reservation = _core_reserve(state, scope, now, ROLE)
@@ -316,8 +317,9 @@ def budget_reserve(scope, now):
         return reservation
 
 
-def budget_complete(reservation, outcome, now):
+def budget_complete(reservation, outcome):
     with BudgetLock():
+        now = int(time.time())
         state = load_state(now)
         payload = dict(outcome)
         payload.setdefault("role", ROLE)
@@ -338,8 +340,9 @@ def budget_complete(reservation, outcome, now):
     return result
 
 
-def budget_release(reservation, now):
+def budget_release(reservation):
     with BudgetLock():
+        now = int(time.time())
         state = load_state(now)
         try:
             changed = _core_release(state, reservation, now)
@@ -372,8 +375,7 @@ def failure_for(status, meta, step, recorded_until=0):
 
 def api_call(step, method, path, credential, scope, expected=200, payload=None):
     url = "https://api.github.com" + path
-    now = int(time.time())
-    reservation = budget_reserve(scope, now)
+    reservation = budget_reserve(scope)
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2026-03-10",
@@ -399,7 +401,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
                 meta = parse_meta(response.headers, status, response_now)
                 kind, _ = classify(status, expected, meta, response_now)
                 outcome = {**meta, "kind": kind, "status": status}
-                recorded = budget_complete(reservation, outcome, response_now)
+                recorded = budget_complete(reservation, outcome)
                 if status != expected:
                     failure_for(status, meta, step, (recorded or {}).get("until", 0))
                 if expected == 404:
@@ -414,7 +416,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
             meta = parse_meta(exc.headers, status, response_now)
             kind, _ = classify(status, expected, meta, response_now)
             outcome = {**meta, "kind": kind, "status": status}
-            recorded = budget_complete(reservation, outcome, response_now)
+            recorded = budget_complete(reservation, outcome)
             if status == expected:
                 return None
             failure_for(status, meta, step, (recorded or {}).get("until", 0))
@@ -424,7 +426,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
         if sent and outcome.get("kind") == "temporary":
             outcome = {"kind": "temporary", "until": 0, "status": 0, "role": ROLE}
             try:
-                budget_complete(reservation, outcome, int(time.time()))
+                budget_complete(reservation, outcome)
             except CheckFailure:
                 pass
         raise CheckFailure(f"{step}: временная ошибка сети GitHub.") from None
@@ -432,7 +434,7 @@ def api_call(step, method, path, credential, scope, expected=200, payload=None):
         if sent and outcome.get("kind") == "temporary":
             outcome = {"kind": "temporary", "until": 0, "status": 0, "role": ROLE}
             try:
-                budget_complete(reservation, outcome, int(time.time()))
+                budget_complete(reservation, outcome)
             except CheckFailure:
                 pass
         raise CheckFailure(f"{step}: ошибка формата ответа GitHub.") from None
@@ -479,8 +481,9 @@ def read_installation_id(app_id):
     return installation_id if type(installation_id) is int and installation_id > 0 else None
 
 
-def check_known_restriction(scope, now):
+def check_known_restriction(scope):
     with BudgetLock():
+        now = int(time.time())
         state = load_state(now)
         try:
             restrict_state = state
@@ -493,10 +496,9 @@ def check_known_restriction(scope, now):
 
 def check_main(expected_sha):
     app_id, service = read_manifest()
-    now = int(time.time())
     known_installation = read_installation_id(app_id)
     if known_installation is not None:
-        check_known_restriction(f"installation:{known_installation}:rest", now)
+        check_known_restriction(f"installation:{known_installation}:rest")
     pem = read_pem(service)
     jwt = app_jwt(app_id, pem)
     app_scope = f"app:{app_id}:rest"
