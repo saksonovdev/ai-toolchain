@@ -53,6 +53,14 @@
 - [Чтение одного обновления Telegram-бота][telegram-cli]
 - [Локальный инструмент MCP и проектный скилл][mcp-skills]
 
+### Мобильное рабочее место
+
+На Android запустите локальный MCP в Termux и подключите RikkaHub
+к выбранным чатам Telegram.
+
+- [Установите TG_AITool в Termux][mobile-termux]
+- [Подключите Telegram к RikkaHub через локальный MCP][mobile-rikkahub]
+
 ## Для авторов
 
 [README репозитория](../../README.md) — как применять Taskfile, OpenSpec и ревью
@@ -81,5 +89,7 @@
 [docker]: quality/docker/README.md
 [llm-subscriptions]: practical/llm-subscriptions/README.md
 [mcp-skills]: practical/mcp-skills/README.md
+[mobile-termux]: mobile/termux/README.md
+[mobile-rikkahub]: mobile/telegram-rikkahub/README.md
 [acp]: practical/acp/README.md
 [opencode-proxy]: routing/opencode-proxy/README.md
