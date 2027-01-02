@@ -780,10 +780,10 @@ def resume(api, attempt, cfg, base, oc, dispatch=None):
         generation = secrets.token_hex(16)
         ops.save(generation=generation, sending=key)
         answer = ""
-        if record and record["version"] == version and record["kind"] == "question" \
-                and record["answer"] is not None:
-            answer = (" Ответ владельца по вопросу SpecAgent: " + record["answer"]["body"]
-                      + ". Учти его в OpenSpec и критериях, не повторяй подтверждённое.")
+        if record and record["version"] == version:
+            note = spec_agent.handoff(record)
+            if note:
+                answer = " " + note
         text = (f"Продолжи только текущую попытку {attempt['attempt']} source=queue issue={attempt['issue']}. "
                 f"Шаг: {step}. Снимок {view['snapshot']}, база {base}. Доверенная main: {ROOT}.{answer} "
                 f"Передавай generation={generation} во всех записях CLI, в том числе независимому ревьюеру. "

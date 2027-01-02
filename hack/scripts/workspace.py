@@ -755,20 +755,11 @@ def launch(state, cfg, reuse=False, issue=None):
             require(spec_agent.status(state["issue"], version, root=ROOT) == "ready",
                     "Требуется положительное решение SpecAgent. Повторите такт.")
             record = spec_agent.get(state["issue"], root=ROOT)
-            if record and record["kind"] == "question":
-                spec_agent.consume(state["issue"], version, state["attempt"],
-                                   int(time.time()), root=ROOT)
-                spec_note = ("Ответ владельца по вопросу SpecAgent: "
-                             + record["answer"]["body"]
-                             + ". Обнови OpenSpec и критерии задачи с учётом ответа, "
-                               "затем продолжай реализацию в этой попытке один раз.")
-            elif record and record["kind"] == "decision":
-                spec_note = ("Решение SpecAgent (проект OpenSpec): "
-                             + record["result"]["rationale"] + "; проверки: "
-                             + "; ".join(record["result"]["tests"]))
-            elif record and record["kind"] == "ready":
-                spec_note = ("SpecAgent подтвердил полноту требований: "
-                             + "; ".join(record["result"]["references"]))
+            if record and record["version"] == version:
+                if record["kind"] == "question":
+                    spec_agent.consume(state["issue"], version, state["attempt"],
+                                       int(time.time()), root=ROOT)
+                spec_note = spec_agent.handoff(record)
         flow.worker(state, f"""Режим workspace: текущее дерево уже создано для задачи.
 {spec_note}
 Если требований всё ещё недостаточно, остановись и передай вопрос владельцу без записи в GitHub:
