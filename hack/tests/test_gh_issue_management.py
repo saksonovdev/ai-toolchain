@@ -379,15 +379,17 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual(result["status"], "observed")
             self.assertTrue(result["changed"])
         before = len(self.api.writes)
-        with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
-                patch.object(management.backlog_selection, "snapshot",
-                             return_value=("a" * 40,
-                                           {7: (70, {"labels": ["P0", "P1"]})})):
-            plan = self.classification(labels=["bug", "area:github"], milestone="v0.1.0")
-            self.assertIn("priority-conflict", plan["blockers"])
-            self.assertRaises(Failure, self.manage,
-                              self.data("classify", labels=["bug", "area:github"],
-                                        milestone="v0.1.0"))
+        for meta in ({"labels": ["P0", "P1"]}, {"labels": "bad"}, {"labels": [], "ordinal": "x"}):
+            with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
+                    patch.object(management.backlog_selection, "snapshot",
+                                 return_value=("a" * 40, {7: (70, meta)})):
+                plan = self.classification(labels=["bug", "area:github"], milestone="v0.1.0")
+                self.assertIn("priority-conflict" if isinstance(meta["labels"], list)
+                              and len(meta["labels"]) > 1 else "board-error",
+                              plan["blockers"])
+                self.assertRaises(Failure, self.manage,
+                                  self.data("classify", labels=["bug", "area:github"],
+                                            milestone="v0.1.0"))
         self.assertEqual(len(self.api.writes), before)
 
     def test_board_snapshot_error_and_missing_priority_block(self):

@@ -241,10 +241,23 @@ class IssueTests(unittest.TestCase):
                  "labels": body["labels"], "milestone": 1}, 201)])
             self.assertEqual(gh.run(self.api, "create-issue", data), result)
             self.assertEqual(len(self.api.writes), 1)
+            self.resources[ROOT + "/milestones?state=open"] = []
+            self.assertEqual(gh.run(self.api, "create-issue", data), result)
+            self.assertEqual(len(self.api.writes), 1)
             changed = dict(data, labels=["bug", "area:github", "priority:P1"])
             with self.assertRaises(Failure):
                 gh.run(self.api, "create-issue", changed)
             self.assertEqual(len(self.api.writes), 1)
+            bad_item = {"number": 10, "id": 100, "state": "open", "title": body["title"],
+                        "body": body["body"], "user": BOT,
+                        "labels": [{"name": name} for name in body["labels"]],
+                        "milestone": None}
+            with patch.object(self.api, "pages", return_value=[bad_item]):
+                bad = gh.created_issue(
+                    self.api, {"title": body["title"], "body": body["body"],
+                               "labels": body["labels"]},
+                    {"milestone": "v0.1.0"}, bad_item)
+            self.assertIsNone(bad)
         self.assertIsNotNone(created)
 
     def _checkout(self):
@@ -288,6 +301,7 @@ class IssueTests(unittest.TestCase):
             with self.assertRaises(Failure):
                 gh.run(self.api, "create-issue", data)
             self.assertEqual(len(self.api.writes), 1)
+            self.resources[ROOT + "/milestones?state=open"] = []
             self.resources[ROOT + "/issues?state=open"].append({
                 "number": 9, "id": 90, "state": "open", "title": "Добавить тест отказа при повторе поля",
                 "body": data and ("## Проблема\n\nПарсер принимает повтор поля.\n\n"
