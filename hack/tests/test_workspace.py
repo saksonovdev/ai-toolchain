@@ -105,6 +105,14 @@ class WorkspaceTest(unittest.TestCase):
                 return self.entries
             self.entries.append(dict(body, id="aut_123", status="active"))
             return self.entries[0]
+        if method == "post" and path.startswith(ws.AUTOMATION + "/"):
+            ident, _, action = path[len(ws.AUTOMATION) + 1:].partition("/")
+            item = next(entry for entry in self.entries if entry["id"] == ident)
+            if action == "pause":
+                item["status"] = "paused"
+            elif action == "resume":
+                item["status"] = "active"
+            return item
         return {}
 
     def test_timer_checks_github_before_cli(self):
@@ -422,6 +430,16 @@ subprocess.run = fake_run
         with patch.object(ws, "confirm"), patch.object(ws, "pending", return_value=None):
             ws.configure("start", client, "abc")
         return store, client
+
+    def test_stop_old_manifest_without_spec_agent(self):
+        store = self.setup_status()
+        with store.locked() as lock:
+            state, previous = store.snapshot()
+            ws.flow.save(store, lock, previous,
+                         {key: value for key, value in state.items() if key != "SpecAgent"})
+        result = ws.configure("stop", None, "abc")
+        self.assertFalse(result["enabled"])
+        self.assertEqual(self.entries[0]["status"], "paused")
 
     def test_busy_workspace_before_reservation(self):
         store, client = self.dual_workspace()

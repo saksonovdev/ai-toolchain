@@ -709,7 +709,8 @@ def transition(api, attempt, ops, view, base, oc, journal, session, dispatch, re
         ops.save(generation=secrets.token_hex(16))
         state = {"status": "idle", "repo_id": api.repo_id}
         row = dict(attempt=attempt, session=session, generation=ops.state["generation"],
-                   pause_at=view["admission"]["pause_at"], pr=ops.pull_number())
+                   pause_at=None if waiting is not None else view["admission"]["pause_at"],
+                   pr=ops.pull_number())
         if waiting is not None:
             row["waiting"] = waiting
         rows = [*rows, row]
@@ -812,20 +813,38 @@ def restore(api, lane, cfg, base, oc):
             status = view["admission"]
             waiting = row.get("waiting")
             if waiting is not None:
+                require(waiting["reason"] == "waiting-owner", STALE)
                 if status["paused"] or not status["fresh"] or (
                         status["pause_at"] and not status["fresh_resume"]):
                     continue
                 version = spec_agent.input_version(
                     issue, base, spec_agent.rules_version())
-                if (waiting["question_version"] != version
-                        or waiting["reason"] != "waiting-owner"):
-                    continue
                 record = spec_agent.get(issue["number"], root=ROOT)
-                if (not record or record["version"] != version or record["kind"] != "question"
-                        or record["answer"] is None):
+                if not record or record["version"] != version:
+                    # Вход изменился; новый результат SpecAgent запросит такт Scheduler.
                     continue
-                spec_agent.consume(issue["number"], version, attempt["attempt"],
-                                   int(__import__("time").time()), root=ROOT)
+                if record["kind"] in ("ready", "decision"):
+                    pass
+                elif record["kind"] == "question" and record.get("delivery"):
+                    qid = record["delivery"]["question_id"]
+                    if (waiting["question_version"] != version
+                            or waiting["question_id"] != qid):
+                        row["waiting"] = {
+                            "reason": "waiting-owner",
+                            "question_id": qid,
+                            "question_version": version,
+                        }
+                        flow.save_dispatch(
+                            store, lock, previous,
+                            {"status": "idle", "repo_id": api.repo_id}, rows)
+                        previous = store.snapshot()[1]
+                        waiting = row["waiting"]
+                    if record["answer"] is None:
+                        continue
+                    spec_agent.consume(issue["number"], version, attempt["attempt"],
+                                       int(__import__("time").time()), root=ROOT)
+                else:
+                    continue
             else:
                 if status["paused"] or not status["fresh"] or not status["fresh_resume"]:
                     continue
