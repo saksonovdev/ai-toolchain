@@ -78,6 +78,24 @@ class ManagementTests(unittest.TestCase):
         self.assertTrue(all(r["result"]["status"] == "observed" for r in rows.values()))
         self.assertNotIn("Описание", str(rows))
 
+    def test_closed_issue_only_reopens(self):
+        self.api.issue["state"] = "closed"
+        self.api.links.update(totalCount=1, nodes=[
+            {"number": 8, "state": "MERGED", "repository": {"databaseId": 10}},
+        ])
+        for operation, extra in (
+            ("edit", {"title": "Правка"}),
+            ("comment", {"body": "Ответ"}),
+            ("add-label", {"label": "bug"}),
+            ("close", {"reason": "completed"}),
+        ):
+            with self.subTest(operation=operation):
+                with self.assertRaises(Failure):
+                    self.manage(self.data(operation, **extra))
+        self.assertFalse(self.api.writes)
+        self.manage(self.data("reopen"))
+        self.assertEqual(self.api.issue["state"], "open")
+
     def test_lost_response_and_replay(self):
         self.api.lose_response = True
         data = self.data("comment", body="Подтверждено")

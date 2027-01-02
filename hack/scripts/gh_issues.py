@@ -208,26 +208,35 @@ def linked_prs(api, issue, history):
     require(isinstance(links["nodes"], list) and links["pageInfo"]["hasNextPage"] is False)
     check_count(links["totalCount"], links["nodes"])
     linked = set()
+    seen = set()
     for node in links["nodes"]:
         require(number(node["repository"]["databaseId"]) == api.repo_id)
-        require(node["state"] == "OPEN")
-        linked.add(number(node["number"]))
-    check_count(links["totalCount"], linked)
+        state = text(node["state"])
+        require(state in ("OPEN", "CLOSED", "MERGED"),
+                "Неизвестное состояние связанного PR. Сверьте ответ GitHub.")
+        item = number(node["number"])
+        seen.add(item)
+        if state == "OPEN":
+            linked.add(item)
+    check_count(links["totalCount"], seen)
     for event in history:
         if event["event"] == "cross-referenced":
             source = event["source"]["issue"]
             if "pull_request" in source and source["repository_url"].lower() == (
                     f"https://api.github.com/repos/{api.repo}"):
-                require(source["state"] in ("open", "closed"))
-                if source["state"] == "open":
-                    linked.add(number(source["number"]))
+                state = text(source["state"])
+                require(state in ("open", "closed"))
+                item = number(source["number"])
+                if state == "open":
+                    linked.add(item)
     return sorted(linked)
 
 
 def read_issue(api, n, *, allow_closed=False):
     issue = api.get(f"/repos/{api.repo}/issues/{n}")
+    state = issue["state"]
     require(number(issue["number"]) == n and "pull_request" not in issue
-            and (issue["state"] == "open" or allow_closed and issue["state"] == "closed"),
+            and state in ("open", "closed") and (state == "open" or allow_closed),
             "Выберите открытый issue. Для просмотра закрытой задачи укажите allow_closed: true.")
     number(issue["id"])
     return issue

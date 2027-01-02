@@ -393,6 +393,75 @@ class IssueTests(unittest.TestCase):
         with self.assertRaises(Failure):
             self.view()
 
+    def test_closed_issue_with_merged_or_closed_link_is_read_only(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state=state):
+                api = Fixture()
+                api.issue["state"] = "closed"
+                api.links.update(totalCount=1, nodes=[
+                    {"number": 8, "state": state, "repository": {"databaseId": 10}},
+                ])
+                view = gh.run(api, "issue", {"issue": 7, "allow_closed": True})
+                self.assertEqual(view["issue"]["state"], "closed")
+                self.assertEqual((view["linked"], view["pulls"]), ([], []))
+                with self.assertRaises(Failure):
+                    gh.run(api, "issue", {"issue": 7})
+                data = {"issue": 7, "source": "queue", "cleared": True,
+                        "snapshot": view["snapshot"], "allow_closed": True}
+                with self.assertRaises(Failure):
+                    gh.authorize(api, data)
+                with self.assertRaises(Failure):
+                    gh.run(api, "assign", data)
+                with self.assertRaises(Failure):
+                    gh.run(api, "pause", {"issue": 7})
+                self.assertFalse(api.writes)
+
+    def test_mixed_links_keep_only_open_pr_active(self):
+        self.api.links.update(totalCount=3, nodes=[
+            {"number": 9, "state": "MERGED", "repository": {"databaseId": 10}},
+            {"number": 8, "state": "OPEN", "repository": {"databaseId": 10}},
+            {"number": 10, "state": "CLOSED", "repository": {"databaseId": 10}},
+        ])
+        view = self.view()
+        self.assertEqual(view["linked"], [8])
+        self.assertEqual([pull["pr"]["number"] for pull in view["pulls"]], [8])
+        self.api.issue["state"] = "closed"
+        view = self.view(allow_closed=True)
+        self.assertEqual(view["linked"], [8])
+        self.assertEqual([pull["pr"]["number"] for pull in view["pulls"]], [8])
+
+    def test_unknown_or_incomplete_links_fail(self):
+        valid = {"number": 8, "state": "OPEN", "repository": {"databaseId": 10}}
+        for nodes, total in (
+            ([dict(valid, state="UNKNOWN")], 1),
+            ([dict(valid, state="open")], 1),
+            ([dict(valid, state=None)], 1),
+            ([{"number": 8, "repository": {"databaseId": 10}}], 1),
+            ([{"state": "OPEN", "repository": {"databaseId": 10}}], 1),
+            ([dict(valid, repository={"databaseId": 11})], 1),
+            ([valid], 2),
+            ([valid, dict(valid, state="MERGED")], 2),
+        ):
+            with self.subTest(nodes=nodes, total=total):
+                api = Fixture()
+                api.issue["state"] = "closed"
+                api.links.update(totalCount=total, nodes=nodes)
+                with self.assertRaises(Failure):
+                    gh.run(api, "issue", {"issue": 7, "allow_closed": True})
+        api = Fixture()
+        api.issue["state"] = "merged"
+        with self.assertRaises(Failure):
+            gh.run(api, "issue", {"issue": 7, "allow_closed": True})
+        api = Fixture()
+        api.resources[ISSUE + "/timeline"].append({
+            "event": "cross-referenced", "source": {"issue": {
+                "pull_request": {}, "repository_url": "https://api.github.com" + ROOT,
+                "state": "unknown", "number": 8,
+            }},
+        })
+        with self.assertRaises(Failure):
+            gh.run(api, "issue", {"issue": 7, "allow_closed": True})
+
     def test_changed_discussion_history_permission_or_head_requires_reassessment(self):
         data = self.request("chat")
         self.resources[ISSUE + "/timeline"].append({
