@@ -173,6 +173,13 @@ def recover(api, journal, row, pr, *, workspace=False):
         matches = [run for run in complete(result["check_runs"], result["total_count"])
                    if run["external_id"] == external_id(api, row)
                    and number(run["app"]["id"]) == number(api.review_app_id)]
+        if not matches:
+            reviews_found = [item for item in api.pages(reviews(api, row))
+                             if (item["body"] or "").rstrip().endswith(marker(row))
+                             and bot(api, item["user"], "code-review")]
+            if not reviews_found:
+                journal.save(dict(row, status="rejected"))
+                raise Failure("Предыдущая попытка сверена. Проверьте её результат. Новое ревью не отправлено.")
         require(len(matches) == 1, UNCERTAIN)
         row["run_id"] = number(matches[0]["id"])
         check_run(api, row, matches[0])
