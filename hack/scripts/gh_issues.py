@@ -435,17 +435,15 @@ def created_issue(api, payload, classification, response=None):
         if item.get("title") != payload["title"] or item.get("body") != payload["body"]:
             return False
         bot = api.bots["develop"]
-        if "user" in item and actor(item["user"]) != (bot["id"], bot["login"], "Bot"):
+        if "user" not in item or actor(item["user"]) != (bot["id"], bot["login"], "Bot"):
             return False
         labels = item.get("labels")
-        if labels is not None:
-            if not isinstance(labels, list) or sorted(
-                    text(label["name"]) for label in labels) != sorted(payload["labels"]):
-                return False
+        if not isinstance(labels, list) or sorted(
+                text(label["name"]) for label in labels) != sorted(payload["labels"]):
+            return False
         milestone = item.get("milestone")
-        if milestone is not None:
-            if not isinstance(milestone, dict) or milestone.get("title") != classification["milestone"]:
-                return False
+        if not isinstance(milestone, dict) or milestone.get("title") != classification["milestone"]:
+            return False
         return type(item.get("number")) is int and type(item.get("id")) is int
 
     if matches(response):
@@ -481,9 +479,7 @@ def create_issue(api, data):
     with primary.locked(), maintenance.locked():
         flow.check_journals()
         flow.clean_main(api)
-        available = milestones(api)
-        require(milestone_title in available, "Выберите доступный этап выпуска.")
-        payload = {**preview, "labels": labels, "milestone": available[milestone_title]}
+        target = {**preview, "labels": labels}
         store = Store(f"github-issue-{api.repo_id}-create")
         with store.locked() as lock:
             history, previous = store.snapshot()
@@ -497,7 +493,7 @@ def create_issue(api, data):
                         "Запрос изменился. Для сверки передайте исходные поля.")
                 if "result" in row:
                     return row["result"]
-                found = created_issue(api, payload, classification)
+                found = created_issue(api, target, classification)
                 require(found is not None, UNKNOWN)
                 result = found
                 saved, previous = store.snapshot()
@@ -506,6 +502,9 @@ def create_issue(api, data):
                 flow.save(store, lock, previous, history)
                 return result
             require(all("result" in old for old in history.values()), UNKNOWN)
+            available = milestones(api)
+            require(milestone_title in available, "Выберите доступный этап выпуска.")
+            payload = {**target, "milestone": available[milestone_title]}
             row = history[key] = {
                 "repo_id": api.repo_id, "bot": api.bots["develop"]["id"],
                 "hash": digest(data), "operation": "create-issue",
@@ -520,7 +519,7 @@ def create_issue(api, data):
             except Failure:
                 # После таймаута GitHub мог создать задачу.
                 pass
-            result = created_issue(api, payload, classification, response)
+            result = created_issue(api, target, classification, response)
             if result is None:
                 raise Failure(UNKNOWN)
             saved, previous = store.snapshot()

@@ -167,24 +167,24 @@ def board_priority(api, issue_number, issue_id=None):
                 "error": False, "conflict": False}
     try:
         _, cards = backlog_selection.snapshot(api)
+        row = cards.get(issue_number)
+        if row is None:
+            return {"accepted": True, "card": False, "priority": None, "source": None,
+                    "error": False, "conflict": False}
+        card_id, meta = row
+        if issue_id is not None and card_id != issue_id:
+            return {"accepted": True, "card": True, "priority": None, "source": "board",
+                    "error": True, "conflict": False}
+        order = backlog_selection.rank(meta)
+        if order is None:
+            return {"accepted": True, "card": True, "priority": None, "source": "board",
+                    "error": False, "conflict": True}
+        priority = f"priority:{order[0]}"
+        require(priority in PRIORITIES, "Неизвестный приоритет принятой доски.")
     except (Failure, ValueError, KeyError, TypeError, AttributeError, OSError,
             subprocess.SubprocessError):
         return {"accepted": True, "card": False, "priority": None, "source": None,
                 "error": True, "conflict": False}
-    row = cards.get(issue_number)
-    if row is None:
-        return {"accepted": True, "card": False, "priority": None, "source": None,
-                "error": False, "conflict": False}
-    card_id, meta = row
-    if issue_id is not None and card_id != issue_id:
-        return {"accepted": True, "card": True, "priority": None, "source": "board",
-                "error": True, "conflict": False}
-    order = backlog_selection.rank(meta)
-    if order is None:
-        return {"accepted": True, "card": True, "priority": None, "source": "board",
-                "error": False, "conflict": True}
-    priority = f"priority:{order[0]}"
-    require(priority in PRIORITIES, "Неизвестный приоритет принятой доски.")
     return {"accepted": True, "card": True, "priority": priority, "source": "board",
             "error": False, "conflict": False}
 
