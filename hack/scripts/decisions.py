@@ -1,4 +1,4 @@
-"""Обращения агентов к SchedulerAgent при блокировке работы.
+"""Обращения агентов к ScheduleAgent при блокировке работы.
 
 Модуль работает только с локальными журналами и OpenCode API. Он не
 обращается к GitHub, не использует ключи и не создаёт новые сессии.
@@ -29,11 +29,14 @@ MANIFEST_ROLES = {"plan-agent": "PlanAgent", "release-agent": "ReleaseAgent",
                   "spec-agent": "SpecAgent"}
 ROLE_NAMES = TASK_ROLES + tuple(MANIFEST_ROLES)
 SCHEDULERS = {"primary": "Scheduler", "maintenance": "MaintenanceScheduler"}
-DISPLAY = {"Scheduler": "SchedulerAgent · основная очередь",
-           "MaintenanceScheduler": "SchedulerAgent · обслуживание",
+DISPLAY = {"Scheduler": "ScheduleAgent · основная очередь",
+           "MaintenanceScheduler": "ScheduleAgent · обслуживание",
            "CodeReviewAgent": "ReviewAgent", "SpecAgent": "SpecAgent"}
+PREVIOUS_DISPLAY = {"Scheduler": ("SchedulerAgent · основная очередь",),
+                    "MaintenanceScheduler": ("SchedulerAgent · обслуживание",)}
 TITLES = {role: tuple(dict.fromkeys("ai-toolchain · " + name
-                                    for name in (DISPLAY.get(role, role), role)))
+                                    for name in (DISPLAY.get(role, role),
+                                                 *PREVIOUS_DISPLAY.get(role, ()), role)))
           for role in ("Scheduler", "MaintenanceScheduler", "PlanAgent", "ReleaseAgent",
                        "SpecAgent")}
 REVIEW_TITLES = ("ReviewAgent", "ai-toolchain · ReviewAgent", "ai-toolchain · CodeReviewAgent")
@@ -272,7 +275,7 @@ def _identity(data):
     route = data["route"]
     role = data["role"]
     require(route in ROUTES, "Выберите маршрут primary или maintenance.")
-    require(role in ROLE_NAMES, "Роль не может обращаться за решением SchedulerAgent.")
+    require(role in ROLE_NAMES, "Роль не может обращаться за решением ScheduleAgent.")
     step = _token(data["step"], "step")
     issue, pr, sha = _subject(data)
     session = data["session"]
@@ -300,9 +303,10 @@ def _task_session(identity, state, root, oc):
     target = Path(TREES) / f"ai-{issue}"
     session = identity["session"]
     require(session not in _all_manifest_sessions(state),
-            "Сессия SchedulerAgent или другой роли не может обращаться как роль задачи.")
+            "Сессия ScheduleAgent или другой роли не может обращаться как роль задачи.")
     if identity["role"] == "develop":
-        titles = (f"DevAgent · queue #{issue} {attempt}", f"queue #{issue} {attempt}")
+        titles = (f"DevAgent · #{issue} {attempt}",
+                  f"DevAgent · queue #{issue} {attempt}", f"queue #{issue} {attempt}")
         item = _verify_oc_session(oc, session, directory=target, titles=titles)
         require(item.get("title") in titles, "Подмена роли DevAgent отклонена.")
     else:
@@ -381,10 +385,10 @@ def _request_marker(request_id):
 
 
 def _decision_core(decision, request):
-    require(isinstance(decision, dict), "Передайте решение SchedulerAgent.")
+    require(isinstance(decision, dict), "Передайте решение ScheduleAgent.")
     _reject_banned(decision)
     kind = decision.get("kind")
-    require(kind in KINDS, "Неизвестный вид решения SchedulerAgent.")
+    require(kind in KINDS, "Неизвестный вид решения ScheduleAgent.")
     if kind == "escalate":
         fields = {"kind", "rationale", "executor", "next_check", "success", "owner_question"}
     else:
@@ -493,7 +497,7 @@ def _validate_decision(key, row, request):
                  and set(decision["outcome"]) == {"body", "at"}
                  and isinstance(decision["outcome"]["body"], str)
                  and nonnegative(decision["outcome"]["at"])),
-            "Повреждено решение SchedulerAgent.")
+            "Повреждено решение ScheduleAgent.")
     core_input = {"kind": decision["kind"], "rationale": decision["rationale"],
                   "executor": decision["executor"], "next_check": decision["next_check"],
                   "success": decision["success"]}
@@ -506,7 +510,7 @@ def _validate_decision(key, row, request):
                      "executor": decision["executor"], "action": decision["action"],
                      "next_check": decision["next_check"], "success": decision["success"],
                      "owner_question": decision["owner_question"]},
-            "Повреждено решение SchedulerAgent.")
+            "Повреждено решение ScheduleAgent.")
     if decision["outcome"] is not None:
         _text(decision["outcome"]["body"], "outcome", 2000)
     marker = _decision_marker(key, core)
@@ -683,7 +687,7 @@ def report(root=None, now=None):
 def _request_text(row):
     facts = "\n".join("- " + item for item in row["facts"])
     return "\n".join([
-        f"Обращение к SchedulerAgent {row['route']} от роли {row['role']}.",
+        f"Обращение к ScheduleAgent {row['route']} от роли {row['role']}.",
         f"Идентификатор: {row['id']}. Версия условий: {row['conditions']}.",
         f"Задача/PR/SHA: {row['issue']}/{row['pr']}/{row['sha']}. "
         f"Попытка: {row['attempt']}. Поколение: {row['generation']}. "
@@ -703,7 +707,7 @@ def _request_text(row):
 def _answer_text(row):
     decision = row["decision"]
     lines = [
-        f"Решение SchedulerAgent по обращению {row['id']} для роли {row['role']}.",
+        f"Решение ScheduleAgent по обращению {row['id']} для роли {row['role']}.",
         f"Вид: {decision['kind']}. Исполнитель: {decision['executor']}.",
         f"Основание: {decision['rationale']}",
     ]
@@ -908,18 +912,18 @@ def request(data, *, oc, root=None, now=None):
         raise
     latest = load_state(root)["requests"][request_id]
     if latest["request_delivery"]["status"] != "sent":
-        raise Failure("Доставка обращения не подтверждена. Сверьте SchedulerAgent до повтора.")
+        raise Failure("Доставка обращения не подтверждена. Сверьте ScheduleAgent до повтора.")
     return _summary(latest, now)
 
 
 def _scheduler_actor(data, *, oc, root):
     require(isinstance(data, dict) and {"route", "session"} <= data.keys()
-            <= {"route", "session"}, "Проверьте поля запроса SchedulerAgent.")
+            <= {"route", "session"}, "Проверьте поля запроса ScheduleAgent.")
     require(data["route"] in ROUTES, "Выберите маршрут primary или maintenance.")
-    require(_hex(data["session"], SESSION), "Проверьте сессию SchedulerAgent.")
+    require(_hex(data["session"], SESSION), "Проверьте сессию ScheduleAgent.")
     state = _workspace(root, oc)
     expected = _scheduler_session(state, data["route"], root, oc)
-    require(data["session"] == expected, "Сессия не является SchedulerAgent этого маршрута.")
+    require(data["session"] == expected, "Сессия не является ScheduleAgent этого маршрута.")
     return data["route"], expected
 
 
@@ -957,7 +961,7 @@ def decide(data, *, oc, root=None, now=None):
     now = int(time.time()) if now is None else now
     require(nonnegative(now), "Проверьте время решения.")
     require(isinstance(data, dict) and set(data) == {"request", "route", "session", "decision"},
-            "Проверьте поля решения SchedulerAgent.")
+            "Проверьте поля решения ScheduleAgent.")
     route, scheduler = _scheduler_actor({"route": data["route"], "session": data["session"]},
                                         oc=oc, root=root)
     request_id = data["request"]
@@ -965,7 +969,7 @@ def decide(data, *, oc, root=None, now=None):
     current_state = load_state(root)
     existing = current_state["requests"].get(request_id)
     require(existing is not None and existing["route"] == route,
-            "Обращение не найдено для маршрута SchedulerAgent.")
+            "Обращение не найдено для маршрута ScheduleAgent.")
     if existing["request_delivery"]["status"] in ("prepared", "sending", "uncertain"):
         raise Failure("Доставка обращения не подтверждена. Сверьте её до решения.")
     identity = {key: existing[key] for key in
@@ -1085,7 +1089,7 @@ def answer(data, *, oc, root=None, now=None):
     now = int(time.time()) if now is None else now
     row, _ = _requester_actor(data, root, oc, now, keys={"request", "session"})
     decision = row["decision"]
-    require(decision is not None, "Решение SchedulerAgent ещё не сохранено.")
+    require(decision is not None, "Решение ScheduleAgent ещё не сохранено.")
     require(decision["delivery"]["status"] == "sent",
             "Доставка ответа не подтверждена. Доступна только сверка.")
     require(now <= row["deadline"], "Срок обращения истёк. Нужна новая сверка.")
@@ -1113,7 +1117,7 @@ def result(data, *, oc, root=None, now=None):
     _requester_binding(row, root, oc)
     decision = row["decision"]
     require(decision is not None and decision["delivery"]["status"] == "sent",
-            "Решение SchedulerAgent не доставлено.")
+            "Решение ScheduleAgent не доставлено.")
 
     def record(state):
         current = state["requests"][request_id]

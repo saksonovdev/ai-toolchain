@@ -8,7 +8,7 @@
 ## Кто управляет очередью
 
 Суффикс `Agent` обозначает ИИ-агента. Программы называются Timer,
-Scheduler, Reconciliation Loop и Worker. У SchedulerAgent два маршрута:
+Scheduler, Reconciliation Loop и Worker. У ScheduleAgent два маршрута:
 основная очередь и обслуживание. Второй доступен после отдельной приёмки.
 SpecAgent уточняет требования и критерии приёмки до реализации и по
 вопросам DevAgent; его контракт — в [spec-agent.md](spec-agent.md).
@@ -20,7 +20,7 @@ flowchart TD
     V -->|Расхождение| X[Стоп]
     W -->|Наблюдение| P[PlanAgent и ReleaseAgent]
     W -->|Активная выдача| L[Reconciliation Loop]
-    W -->|Разработка включена и есть кандидат| S[SchedulerAgent]
+    W -->|Разработка включена и есть кандидат| S[ScheduleAgent]
     S -->|Запуск после сверки| A[Worker]
     A -->|Одна задача| P[SpecAgent]
     P -->|Требования или вопрос| D[DevAgent в дереве задачи]
@@ -50,8 +50,8 @@ ReleaseAgent оценивает выпуск. Обе роли только
 ## Как проходит одна задача
 
 Пример одного такта: Timer запускает проверку. Scheduler выбирает
-кандидата и передаёт поручение `SchedulerAgent · основная очередь`.
-Статус `scheduled` подтверждает передачу. После сверки SchedulerAgent
+кандидата и передаёт поручение `ScheduleAgent · основная очередь`.
+Статус `scheduled` подтверждает передачу. После сверки ScheduleAgent
 запускает команду выдачи. Worker сообщает код завершения сессии DevAgent.
 Результат задачи проверяйте по PR, CI и SHA слияния.
 
@@ -60,7 +60,7 @@ ReleaseAgent оценивает выпуск. Обе роли только
    установку действующей `agent:ready` владельцем. Сверяйте числовой ID.
    После паузы нужны `resume-development` и `approve-development`
    строго позже последней паузы. Запрет имеет приоритет.
-   Только SchedulerAgent вызывает `task workspace:issue:run`.
+   Только ScheduleAgent вызывает `task workspace:issue:run`.
 2. **SpecAgent** до реализации проверяет требования и возвращает решение
    или вопрос владельцу. При `waiting-owner` Scheduler сохраняет попытку
    по механизму #71, продолжает независимую допущенную работу и возвращает

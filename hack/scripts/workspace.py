@@ -35,10 +35,12 @@ NAME = "ai-toolchain:implement-issue"
 WAKE_NAME = NAME + ":wake"
 WAKE_TRIGGER = ("at",)
 ROLES = ("Scheduler", "PlanAgent", "ReleaseAgent", "SpecAgent")
-DISPLAY = {"Scheduler": "SchedulerAgent · основная очередь",
-           "MaintenanceScheduler": "SchedulerAgent · обслуживание",
+DISPLAY = {"Scheduler": "ScheduleAgent · основная очередь",
+           "MaintenanceScheduler": "ScheduleAgent · обслуживание",
            "CodeReviewAgent": "ReviewAgent",
            "SpecAgent": "SpecAgent"}
+PREVIOUS_DISPLAY = {"Scheduler": ("SchedulerAgent · основная очередь",),
+                    "MaintenanceScheduler": ("SchedulerAgent · обслуживание",)}
 AUTOMATION = "/api/experimental/automation"
 TREES = ROOT.parent / "ai-toolchain.worktrees"
 TRIGGER = {"type": "every", "every": "15 minutes", "tz": "Europe/Moscow"}
@@ -191,7 +193,8 @@ def oc(method, path, body=None):
 
 
 def titles(role):
-    return tuple(dict.fromkeys("ai-toolchain · " + name for name in (DISPLAY.get(role, role), role)))
+    names = (DISPLAY.get(role, role), *PREVIOUS_DISPLAY.get(role, ()), role)
+    return tuple(dict.fromkeys("ai-toolchain · " + name for name in names))
 
 
 def check_session(role, item):
@@ -206,7 +209,8 @@ def check_session(role, item):
 def session_plan(state):
     # Сначала проверяем весь план, включая роли, которые создаются отдельно.
     rename = []
-    require("ReviewAgent" not in state and "SchedulerAgent" not in state,
+    require("ReviewAgent" not in state and "SchedulerAgent" not in state
+            and "ScheduleAgent" not in state,
             "Неизвестный ключ сессии. Сверьте исходные привязки и маршруты.")
     for role in (*ROLES, "MaintenanceScheduler", "CodeReviewAgent"):
         names = titles(role)

@@ -605,8 +605,9 @@ printf '%s\n' '{}' | task gh:issue:list
 Журнал `.local/config/github-dispatch/manifest.json` хранит `idle` или
 `pending`. Во время работы диспетчер удерживает блокировку.
 `agent:attempt:status` показывает номер issue и `attempt` даже во время запуска.
-Заголовок сессии — `DevAgent · queue #<номер> <attempt>`.
-Восстановление принимает и прежний `queue #<номер> <attempt>`.
+Заголовок сессии — `DevAgent · #<номер> <attempt>`.
+Восстановление принимает прежний `DevAgent · queue #<номер> <attempt>`
+и ранний `queue #<номер> <attempt>`.
 При двух совпадениях остановитесь и сверьте исходную сессию.
 Для ReviewAgent сохранены App и обязательная проверка `code-review`.
 
@@ -635,13 +636,13 @@ ID и типом `User`. Автор, версия вопроса и входов
 паузы проверяются заново; ответ не даёт допуска и не снимает паузу.
 Неизвестный результат доставки требует сверки до повтора.
 
-### Обращения к SchedulerAgent
+### Обращения к ScheduleAgent
 
 Команды `hack/scripts/decision-cli.sh` работают без GitHub-токенов и
 Keychain, не создают новые сессии OpenCode и не выполняют GitHub-записи.
 Журнал обращений и решений хранится в
 `.local/config/github-decisions/manifest.json` доверенной копии через
-`Store`. Сессия роли и SchedulerAgent проверяются по манифесту workspace и
+`Store`. Сессия роли и ScheduleAgent проверяются по манифесту workspace и
 OpenCode, маршрут — по выдаче задачи (`primary` или `maintenance`).
 
 Команды принимают один объект JSON через stdin:
@@ -653,13 +654,13 @@ OpenCode, маршрут — по выдаче задачи (`primary` или `m
 - `request` — добавляет `conditions`, `question`, `facts` (1–16
   проверенных фактов), `write_boundary`, `deadline` (Unix-время или дата
   UTC), `recommendation`; необязательный `id` — 32 hex. Обращение
-  доставляется в существующую сессию SchedulerAgent маршрута. Повтор с тем
+  доставляется в существующую сессию ScheduleAgent маршрута. Повтор с тем
   же `id` и версией условий дедуплицируется, изменившиеся условия
   отклоняются.
-- `pending` и `show` — доступны проверенной сессии SchedulerAgent своего
+- `pending` и `show` — доступны проверенной сессии ScheduleAgent своего
   маршрута; `pending` перечисляет ожидающие обращения, `show` возвращает
   обращение и решение.
-- `decide` — SchedulerAgent передаёт `request`, `route`, `session` и
+- `decide` — ScheduleAgent передаёт `request`, `route`, `session` и
   `decision`: `kind` (`reversible`, `reconcile` или `escalate`),
   `rationale`, `executor`, `next_check`, `success`. Для `reversible` и
   `reconcile` нужен `action` (`wait`, `verify`, `choose`, `reorder` или
@@ -675,7 +676,7 @@ OpenCode, маршрут — по выдаче задачи (`primary` или `m
   просроченный ответ отклоняется.
 - `result` — исходная роль с `request`, `session` и `outcome` фиксирует
   результат исполнения один раз без нового решения.
-- `reconcile` — проверенная сессия SchedulerAgent с `request`, `route` и
+- `reconcile` — проверенная сессия ScheduleAgent с `request`, `route` и
   `session` ищет единственный маркер в существующей сессии и подтверждает
   доставку либо сообщает о неизвестном результате; POST не повторяется.
 - `report` — печатает счётчики и ожидающие элементы с ролью, маршрутом,

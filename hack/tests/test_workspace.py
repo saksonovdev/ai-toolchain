@@ -69,7 +69,7 @@ class SessionApiTest(unittest.TestCase):
         run.side_effect = response
         with self.assertRaisesRegex(ws.Failure, "вне манифеста"):
             ws.sessions({}, Mock())
-        self.assertEqual(run.call_count, 4)
+        self.assertEqual(run.call_count, 2 * len(ws.titles("Scheduler")))
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -279,7 +279,7 @@ subprocess.run = fake_run
         self.assertEqual(len(self.entries), 1)
         self.assertEqual(len(self.roles), 4)
         self.assertEqual([s["title"].split(" · ", 1)[1] for s in self.roles.values()],
-                         ["SchedulerAgent · основная очередь", "PlanAgent", "ReleaseAgent",
+                         ["ScheduleAgent · основная очередь", "PlanAgent", "ReleaseAgent",
                           "SpecAgent"])
         self.assertFalse(self.state["enabled"])
         self.entries.append(self.entries[0])
@@ -318,8 +318,43 @@ subprocess.run = fake_run
             self.assertEqual(item["title"], "ai-toolchain · " + name)
             self.assertEqual(item["history"], ["prior"])
 
+    def test_migration_from_previous_display_titles(self):
+        from copy import deepcopy
+        ws.sessions(self.state, Mock())
+        ws.timer(self.state, create=True)
+        previous = {"Scheduler": "SchedulerAgent · основная очередь",
+                    "MaintenanceScheduler": "SchedulerAgent · обслуживание"}
+        for role, name in previous.items():
+            key = self.state.setdefault(role, "ses_" + role)
+            self.roles[key] = dict(id=key, title="ai-toolchain · " + name, time={},
+                                   location=dict(directory=str(ws.ROOT)), history=["prior"])
+        self.state.update(enabled=True, sending="Scheduler")
+        before = deepcopy((self.state, self.entries))
+        ws.sessions(self.state, Mock())
+        ws.sessions(self.state, Mock())
+        self.assertEqual(before, (self.state, self.entries))
+        for role, name in previous.items():
+            item = self.roles[self.state[role]]
+            self.assertEqual(item["id"], before[0][role])
+            self.assertEqual(item["title"], "ai-toolchain · " + ws.DISPLAY[role])
+            self.assertEqual(item["history"], ["prior"])
+            self.assertNotEqual(item["title"], "ai-toolchain · " + name)
+
+    def test_conflicting_previous_title_blocks_migration(self):
+        ws.sessions(self.state, Mock())
+        self.roles["ses_other"] = dict(
+            id="ses_other", title="ai-toolchain · SchedulerAgent · основная очередь",
+            time={}, location=dict(directory=str(ws.ROOT)))
+        self.calls.clear()
+        with self.assertRaisesRegex(ws.Failure, "Неоднозначная"):
+            ws.sessions(self.state, Mock())
+        self.assertTrue(all(m == "get" for m, _ in self.calls))
+
     def test_orphan_stops_before_first_creation(self):
-        for name in ("CodeReviewAgent", "ReviewAgent", "MaintenanceScheduler"):
+        for name in ("CodeReviewAgent", "ReviewAgent", "MaintenanceScheduler",
+                     "ScheduleAgent · основная очередь",
+                     "SchedulerAgent · основная очередь", "ScheduleAgent · обслуживание",
+                     "SchedulerAgent · обслуживание"):
             self.roles["ses_other"] = dict(title="ai-toolchain · " + name, time={})
             with self.assertRaisesRegex(ws.Failure, "вне манифеста"):
                 ws.sessions(self.state, Mock())
