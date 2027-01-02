@@ -621,6 +621,24 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
     suspended = []
     attempt = pending(lane, suspended=suspended)
     if not attempt and suspended and state["enabled"]:
+        for row in suspended:
+            waiting = row.get("waiting")
+            if not waiting:
+                continue
+            waiting_issue = row["attempt"]["issue"]
+            view = flow.gh_issues.run(client, "issue",
+                                      {"issue": waiting_issue, "allow_closed": True})
+            if (view.get("issue", {}).get("state", "open") != "open"
+                    or flow.route(view["issue"]) != lane):
+                continue
+            version = spec_version(view, sha)
+            record = spec_agent.get(waiting_issue, root=Path.cwd())
+            if not record or record["version"] != version:
+                spec_gate(client, state, view, sha, lambda role, text: notify(
+                    state, role, f"{DISPLAY.get(role, role)}. " + flow.autodev_prompt() + text))
+            elif record["kind"] == "question":
+                spec_agent.ensure_delivery(client, REPO, waiting_issue, version,
+                                           int(time.time()), root=Path.cwd())
         result = reconciliation.restore(client, lane, binding()[0], sha, oc)
         if result:
             return result
@@ -1033,7 +1051,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
         roles = ("MaintenanceScheduler",) if maintenance else ROLES
         if command == "monitor" and "timer" not in state:
             session_plan(state)
-        item = checked_timer(state, create=command == "monitor", roles=roles)
+        item = checked_timer(state, create=command == "monitor", roles=roles,
+                             optional=("SpecAgent",))
         if command == "maintenance":
             require(item["status"] == "active" and not client.approvers)
             enable_maintenance(state, save)

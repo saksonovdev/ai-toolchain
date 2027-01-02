@@ -193,7 +193,8 @@ class Reconciliation(unittest.TestCase):
     def test_waiting_owner_suspend_independent_and_single_return(self):
         self.paused_worker()
         self.view["admission"].update(paused=False, fresh=["rocket"],
-                                      pause_at=None, fresh_resume=[])
+                                      pause_at="2027-01-02T09:00:00Z",
+                                      fresh_resume=["rocket"])
         self.view["issue"]["issue_dependencies_summary"] = {"blocked_by": 0}
         self.view["comments"] = []
         result = {
@@ -241,7 +242,7 @@ class Reconciliation(unittest.TestCase):
         # Пауза или потеря допуска не позволяют вернуть A.
         self.view["admission"].update(paused=True, pause_at="2027-01-02T09:00:00Z")
         self.assertIsNone(rc.restore(self.api, "primary", {}, BASE, self.oc))
-        self.view["admission"].update(paused=False, pause_at=None)
+        self.view["admission"].update(paused=False, pause_at=None, fresh_resume=[])
         # Неправильная версия ответа не продолжает попытку.
         wrong = {"id": 501, "body": "Ordinal", "created_at": "2027-01-02T10:05:00Z",
                  "user": {"id": rc.spec_agent.OWNER_ID, "login": "saksonovdev", "type": "User"}}
@@ -268,6 +269,86 @@ class Reconciliation(unittest.TestCase):
         self.assertIn("Ответ владельца по вопросу SpecAgent", texts[0])
         self.assertEqual(self.pause_tick(), "reconcile:assign")
         self.assertEqual(self.prompts, ["/api/session/ses_test/prompt"])
+
+    def test_waiting_owner_updates_after_base_change(self):
+        self.paused_worker()
+        self.view["admission"].update(paused=False, fresh=["rocket"],
+                                      pause_at=None, fresh_resume=[])
+        self.view["issue"]["issue_dependencies_summary"] = {"blocked_by": 0}
+        self.view["comments"] = []
+        result = {
+            "kind": "question", "reason": "owner-decision",
+            "questions": [{
+                "summary": "Какой порядок приоритетов?",
+                "options": [
+                    {"label": "Ordinal", "effect": "Ручной порядок"},
+                    {"label": "Номер", "effect": "Только номер"},
+                ],
+                "recommendation": "Ordinal",
+                "continuation": "Владелец утверждает порядок",
+            }],
+        }
+        v1 = rc.spec_agent.input_version(
+            self.view["issue"], BASE, rc.spec_agent.rules_version())
+        rc.spec_agent.record_result(7, v1, result, attempt=ATTEMPT["attempt"],
+                                    now=100, root=self.root)
+        rc.spec_agent.confirm_delivery(7, v1, 500, 100, 100, root=self.root)
+        self.assertEqual(self.pause_tick(), "suspended")
+        # База продвинулась, пока A ждёт владельца: старый вопрос устарел.
+        self.api.main_sha = TIP
+        self.replace(rc.flow, "protected_main").return_value = TIP
+        v2 = rc.spec_agent.input_version(
+            self.view["issue"], TIP, rc.spec_agent.rules_version())
+        self.assertNotEqual(v1, v2)
+        rc.spec_agent.record_result(7, v2, result, attempt=ATTEMPT["attempt"],
+                                    now=200, root=self.root)
+        rc.spec_agent.confirm_delivery(7, v2, 600, 200, 200, root=self.root)
+        # Без ответа ожидание обновляется на новую версию вопроса, а не зависает.
+        self.assertIsNone(rc.restore(self.api, "primary", {}, TIP, self.oc))
+        rows = []
+        rc.flow.read_state(self.store, 11, suspended=rows)
+        self.assertEqual(rows[0]["waiting"]["question_version"], v2)
+        self.assertEqual(rows[0]["waiting"]["question_id"],
+                         rc.spec_agent.get(7, root=self.root)["delivery"]["question_id"])
+        answer = {"id": 601, "body": "Ordinal", "created_at": "2027-01-02T10:05:00Z",
+                  "user": {"id": rc.spec_agent.OWNER_ID, "login": "saksonovdev", "type": "User"}}
+        rc.spec_agent.accept_answer(7, v2, answer, now=300, root=self.root)
+        self.assertEqual(rc.restore(self.api, "primary", {}, TIP, self.oc), "restored")
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+
+    def test_waiting_owner_restores_after_spec_decision_on_new_base(self):
+        self.paused_worker()
+        self.view["admission"].update(paused=False, fresh=["rocket"],
+                                      pause_at=None, fresh_resume=[])
+        self.view["issue"]["issue_dependencies_summary"] = {"blocked_by": 0}
+        self.view["comments"] = []
+        question = {
+            "kind": "question", "reason": "owner-decision",
+            "questions": [{
+                "summary": "Какой порядок приоритетов?",
+                "options": [
+                    {"label": "Ordinal", "effect": "Ручной порядок"},
+                    {"label": "Номер", "effect": "Только номер"},
+                ],
+                "recommendation": "Ordinal",
+                "continuation": "Владелец утверждает порядок",
+            }],
+        }
+        v1 = rc.spec_agent.input_version(
+            self.view["issue"], BASE, rc.spec_agent.rules_version())
+        rc.spec_agent.record_result(7, v1, question, attempt=ATTEMPT["attempt"],
+                                    now=100, root=self.root)
+        rc.spec_agent.confirm_delivery(7, v1, 500, 100, 100, root=self.root)
+        self.assertEqual(self.pause_tick(), "suspended")
+        self.api.main_sha = TIP
+        self.replace(rc.flow, "protected_main").return_value = TIP
+        v2 = rc.spec_agent.input_version(
+            self.view["issue"], TIP, rc.spec_agent.rules_version())
+        rc.spec_agent.record_result(
+            7, v2, {"kind": "ready", "references": ["обновлённые критерии"]},
+            attempt=ATTEMPT["attempt"], now=200, root=self.root)
+        self.assertEqual(rc.restore(self.api, "primary", {}, TIP, self.oc), "restored")
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
 
     def test_no_suspend_with_live_worker_unknown_delivery_or_effect(self):
         self.paused_worker()
