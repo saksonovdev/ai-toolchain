@@ -170,9 +170,23 @@ class TestReview(unittest.TestCase):
         with patch.object(self.api, "send", side_effect=Failure):
             self.assertRaises(Failure, self.publish)
         self.assertRaises(Failure, self.publish)
-        self.assertEqual(self.status(), "pending")
-        self.assertRaises(Failure, self.verify)
+        self.assertEqual(self.status(), "rejected")
         self.assertEqual(len(self.api.writes), 3)
+        self.publish()
+        self.verify()
+
+    def test_pending_with_review_marker_stays_unresolved(self):
+        row = dict(pr=3, head=HEAD, base=BASE, event="APPROVE",
+                   attempt="d" * 32, status="pending")
+        with gh_review.locked(self.api) as journal:
+            journal.save(row)
+        self.api.reviews.append({
+            "id": 301, "commit_id": HEAD, "state": "APPROVED",
+            "body": "Итог\n\n" + gh_review.marker(row),
+            "user": self.api.bots["code-review"],
+        })
+        self.assertRaises(Failure, self.publish)
+        self.assertEqual(self.status(), "pending")
 
     def test_lost_creation(self):
         self.api.lose = RUNS
