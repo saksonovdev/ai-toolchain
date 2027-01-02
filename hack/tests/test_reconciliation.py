@@ -344,11 +344,35 @@ class Reconciliation(unittest.TestCase):
         self.replace(rc.flow, "protected_main").return_value = TIP
         v2 = rc.spec_agent.input_version(
             self.view["issue"], TIP, rc.spec_agent.rules_version())
+        decision = {
+            "kind": "decision",
+            "references": ["обновлённые критерии"],
+            "rationale": "Обновлённое решение SpecAgent",
+            "constraints": "Границы задачи сохранены",
+            "acceptance": ["Критерий после смены базы"],
+            "tests": ["Тест нового решения"],
+            "rollback": "Откатить изменение",
+            "reversible": True,
+            "limits": {key: False for key in rc.spec_agent.LIMITS},
+        }
         rc.spec_agent.record_result(
-            7, v2, {"kind": "ready", "references": ["обновлённые критерии"]},
-            attempt=ATTEMPT["attempt"], now=200, root=self.root)
+            7, v2, decision, attempt=ATTEMPT["attempt"], now=200, root=self.root)
         self.assertEqual(rc.restore(self.api, "primary", {}, TIP, self.oc), "restored")
         self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+        texts = []
+        base_oc = self.oc
+
+        def capture_oc(method, path, body=None):
+            if method == "post":
+                texts.append(body["text"])
+            return base_oc(method, path, body)
+
+        self.oc = capture_oc
+        self.assertEqual(rc.reconcile(self.api, ATTEMPT, {}, TIP, self.oc), "assign")
+        self.assertIn("Обновлённое решение SpecAgent", texts[0])
+        self.assertIn("Критерий после смены базы", texts[0])
+        self.assertIn("Тест нового решения", texts[0])
+        self.assertEqual(rc.reconcile(self.api, ATTEMPT, {}, TIP, self.oc), "reconcile:assign")
 
     def test_no_suspend_with_live_worker_unknown_delivery_or_effect(self):
         self.paused_worker()

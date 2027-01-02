@@ -672,6 +672,29 @@ def ensure_delivery(api, repo, issue, version, now=None, root=None):
     return confirm_delivery(number, version, found["id"], sent_at, now, root=root)
 
 
+def handoff(record):
+    """Краткий проект OpenSpec для DevAgent без ключей и права публикации."""
+    require(record and record["kind"] in KINDS, "Нет решения SpecAgent для передачи.")
+    result = record["result"]
+    if record["kind"] == "ready":
+        return ("SpecAgent подтвердил полноту требований: "
+                + "; ".join(result["references"]) + ".")
+    if record["kind"] == "decision":
+        return ("Решение SpecAgent (проект OpenSpec): источники: "
+                + "; ".join(result["references"])
+                + "; обоснование: " + result["rationale"]
+                + "; ограничения: " + result["constraints"]
+                + "; критерии: " + "; ".join(result["acceptance"])
+                + "; проверки: " + "; ".join(result["tests"])
+                + "; откат: " + result["rollback"]
+                + "; границы задачи не меняются, решение обратимо.")
+    if record["answer"] is None:
+        return ""
+    return ("Ответ владельца по вопросу SpecAgent: " + record["answer"]["body"]
+            + ". Обнови OpenSpec и критерии задачи с учётом ответа, "
+              "затем продолжай реализацию в этой попытке один раз.")
+
+
 def public_waiting(root=None):
     state = load_state(root)
     rows = []
