@@ -949,10 +949,11 @@ def privacy_meta_deadline(meta, now):
     return 0
 
 
-def record_privacy_success(facts, role, now):
-    deadline = privacy_meta_deadline(facts.get("privacy_meta") if isinstance(facts, dict) else None, now)
-    if deadline > now:
-        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero", now=now)
+def record_privacy_success(facts, role, now=None):
+    current = int(time.time()) if now is None else int(now)
+    deadline = privacy_meta_deadline(facts.get("privacy_meta") if isinstance(facts, dict) else None, current)
+    if deadline > current:
+        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero")
 
 
 def audit_success_deadline(facts, now):
@@ -965,23 +966,23 @@ def audit_success_deadline(facts, now):
     return deadline, role_name
 
 
-def note_audit_success(facts, now):
-    deadline, role = audit_success_deadline(facts, now)
-    if deadline > now:
-        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero", now=now)
+def note_audit_success(facts, now=None):
+    current = int(time.time()) if now is None else int(now)
+    deadline, role = audit_success_deadline(facts, current)
+    if deadline > current:
+        gh_audit.record_restriction(deadline, role=role, reason="remaining-zero")
     else:
-        gh_audit.clear_restriction(now=now)
+        gh_audit.clear_restriction()
 
 
-def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, now=None):
-    now = int(time.time()) if now is None else int(now)
+def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True):
     repository_id = None
     target = enrollment or binding(cfg)
     bots = {}
     if not audit:
         confirmation = None
         if target is not None:
-            confirmation = gh_audit.require_confirmation(cfg, target, now=now)
+            confirmation = gh_audit.require_confirmation(cfg, target)
         all_facts = {}
         for role in ROLES:
             role_facts = {}
@@ -990,7 +991,7 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
                     api, cfg, role, keys[role], target=target, audit=False, facts=role_facts)
             except Failure as exc:
                 if isinstance(exc, PrivacyViolation):
-                    gh_audit.invalidate(now=now)
+                    gh_audit.invalidate()
                 raise with_role(exc, role) from None
             if enrollment:
                 enrollment["owner_id"] = owner_id
@@ -1005,12 +1006,12 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
             cfg["context"] = {**cfg.get("context", {}), "workflow": {**enrollment, "bots": bots}}
             binding(cfg)
             if persist:
-                gh_audit.confirm(cfg, binding(cfg), all_facts, now=now)
-            note_audit_success(all_facts, now)
+                gh_audit.confirm(cfg, binding(cfg), all_facts)
+            note_audit_success(all_facts)
         return all_facts
 
-    gh_audit.check_rollback(now)
-    gh_audit.require_unrestricted(now=now)
+    gh_audit.check_rollback()
+    gh_audit.require_unrestricted()
     all_facts = {}
     try:
         for role in ROLES:
@@ -1019,9 +1020,9 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
                 verified_id, owner_id, bot, _ = verify_role(
                     api, cfg, role, keys[role], target=target, audit=True, facts=role_facts)
             except Failure as exc:
-                record_privacy_success(role_facts, role, now)
+                record_privacy_success(role_facts, role)
                 raise with_role(exc, role) from None
-            record_privacy_success(role_facts, role, now)
+            record_privacy_success(role_facts, role)
             if enrollment:
                 enrollment["owner_id"] = owner_id
                 bots[role] = bot
@@ -1031,24 +1032,25 @@ def verify_both(api, cfg, keys, *, enrollment=None, audit=False, persist=True, n
             all_facts[role] = role_facts
     except PrivacyViolation:
         if target is not None:
-            gh_audit.invalidate(now=now)
+            gh_audit.invalidate()
         raise
     except TemporaryFailure as exc:
-        deadline = exc.until if exc.until > now else 0
-        if isinstance(exc, RateLimited) and deadline <= now:
-            deadline = now + 60
+        current = int(time.time())
+        deadline = exc.until if exc.until > current else 0
+        if isinstance(exc, RateLimited) and deadline <= current:
+            deadline = current + 60
             exc.until = deadline
-        if deadline > now:
+        if deadline > current:
             reason = "temporary" if type(exc) is TemporaryFailure else "rate-limited"
-            gh_audit.record_restriction(deadline, role=exc.role, reason=reason, now=now)
+            gh_audit.record_restriction(deadline, role=exc.role, reason=reason)
         raise
     if enrollment:
         cfg["context"] = {**cfg.get("context", {}), "workflow": {**enrollment, "bots": bots}}
         binding(cfg)
         target = binding(cfg)
-    note_audit_success(all_facts, now)
+    note_audit_success(all_facts)
     if target is not None and persist:
-        gh_audit.confirm(cfg, target, all_facts, now=now)
+        gh_audit.confirm(cfg, target, all_facts)
     return all_facts
 
 
@@ -1128,13 +1130,12 @@ def connect_apps():
         with Keychain() as keychain:
             existing = get_keys(keychain, cfg)
             compare_keys(keys, existing)
-            now = int(time.time())
             if enrollment:
                 facts = verify_both(GitHub(), cfg, keys, enrollment=enrollment,
-                                    audit=True, persist=False, now=now)
+                                    audit=True, persist=False)
                 check_origin(cfg)
             else:
-                facts = verify_both(GitHub(), cfg, keys, audit=True, persist=False, now=now)
+                facts = verify_both(GitHub(), cfg, keys, audit=True, persist=False)
             if (old and "approvers" in old and old["workstation"] == cfg["workstation"]
                     and binding(old) == binding(cfg)):
                 cfg["approvers"] = old["approvers"]
@@ -1144,13 +1145,13 @@ def connect_apps():
                     raise Failure("Привязка изменилась. Повторите подключение.")
                 target = binding(cfg)
                 if target is not None and isinstance(facts, dict):
-                    gh_audit.confirm(cfg, target, facts, now=now)
+                    gh_audit.confirm(cfg, target, facts)
                 return
             with store.stage(cfg, previous, lock) as pending:
                 install_keys(keychain, cfg, keys, existing, pending)
             target = binding(cfg)
             if target is not None and isinstance(facts, dict):
-                gh_audit.confirm(cfg, target, facts, now=now)
+                gh_audit.confirm(cfg, target, facts)
 
 
 def current_snapshot():
@@ -1192,14 +1193,13 @@ def audit_apps():
         for role, pem in keys.items():
             if pem is None:
                 raise Failure(f"{role}: запись Keychain не найдена.")
-        verify_both(GitHub(), cfg, keys, audit=True, now=int(time.time()))
+        verify_both(GitHub(), cfg, keys, audit=True)
     return record
 
 
 def ensure_audit_refresh(cfg, record):
-    now = int(time.time())
-    confirmation = gh_audit.require_confirmation(cfg, record, now=now)
-    if now < confirmation["refresh_at"]:
+    confirmation = gh_audit.require_confirmation(cfg, record)
+    if int(time.time()) < confirmation["refresh_at"]:
         return confirmation
     with Keychain() as keychain:
         keys = get_keys(keychain, cfg)
@@ -1207,13 +1207,13 @@ def ensure_audit_refresh(cfg, record):
             if pem is None:
                 raise Failure(f"{role}: запись Keychain не найдена.")
         try:
-            verify_both(GitHub(), cfg, keys, audit=True, now=now)
+            verify_both(GitHub(), cfg, keys, audit=True)
         except TemporaryFailure as exc:
             print("Аудит приватности: обновление отложено до срока ограничения. "
                   "Прежнее подтверждение действует до исходной границы.", file=sys.stderr)
-            gh_audit.require_confirmation(cfg, record, now=now)
+            gh_audit.require_confirmation(cfg, record)
             return exc
-    return gh_audit.require_confirmation(cfg, record, now=now)
+    return gh_audit.require_confirmation(cfg, record)
 
 
 def approvers(data):
@@ -1286,7 +1286,7 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
     write_command = command in WRITE_SIDE or (
         command in ("issue-approve", "issue-revoke") and data.get("confirm") is True)
     if write_command:
-        gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        gh_audit.require_confirmation(cfg, record)
     if not local:
         if sys.platform != "darwin":
             raise Failure("Для этих команд нужен macOS Keychain.")
@@ -1310,17 +1310,17 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
         if current() != cfg:
             raise Failure("Привязка изменилась. Повторите проверку.")
         if write_command:
-            confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+            confirmation = gh_audit.require_confirmation(cfg, record)
             gh_audit.require_role_facts(confirmation, role, facts)
         else:
             try:
-                confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+                confirmation = gh_audit.require_confirmation(cfg, record)
                 gh_audit.require_role_facts(confirmation, role, facts)
             except Failure:
                 pass
 
     def write_guard():
-        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        confirmation = gh_audit.require_confirmation(cfg, record)
         if role is not None and facts:
             gh_audit.require_role_facts(confirmation, role, facts)
 

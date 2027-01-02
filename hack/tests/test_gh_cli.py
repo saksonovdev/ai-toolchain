@@ -975,6 +975,58 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(gh.time, "time", return_value=start + 86402):
             self.assertEqual(gh.status(), record)
 
+    def test_audit_refresh_reads_time_after_network_requests(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        cfg, record = self.current_binding()
+        clock = {"now": start + 43200}
+        quota = gh.gh_budget.Budget()
+        with patch.object(gh.time, "time", side_effect=lambda: clock["now"]):
+            quota.reserve("anonymous:api.github.com")
+        original = self.apps.call
+        advanced = {"done": False}
+
+        def call(step, method, path, credential, **kwargs):
+            result = original(step, method, path, credential, **kwargs)
+            if not advanced["done"] and path == "/apps/develop" and credential is None:
+                advanced["done"] = True
+                clock["now"] += 2
+                quota.reserve("installation:100:rest")
+            return result
+
+        with patch.object(gh.time, "time", side_effect=lambda: clock["now"]), \
+                patch.object(self.apps, "call", side_effect=call):
+            confirmation = gh.ensure_audit_refresh(cfg, record)
+        self.assertTrue(advanced["done"])
+        self.assertEqual(confirmation["checked_at"], start + 43202)
+        self.assertEqual(json.loads(self.audit_path().read_text())["observed_at"], start + 43202)
+
+    def test_audit_apps_reads_time_after_network_requests(self):
+        start = 1_800_000_000
+        with patch.object(gh.time, "time", return_value=start):
+            self.enroll()
+        clock = {"now": start + 100}
+        quota = gh.gh_budget.Budget()
+        with patch.object(gh.time, "time", side_effect=lambda: clock["now"]):
+            quota.reserve("anonymous:api.github.com")
+        original = self.apps.call
+        advanced = {"done": False}
+
+        def call(step, method, path, credential, **kwargs):
+            result = original(step, method, path, credential, **kwargs)
+            if not advanced["done"] and path == "/apps/develop" and credential is None:
+                advanced["done"] = True
+                clock["now"] += 2
+                quota.reserve("installation:100:rest")
+            return result
+
+        with patch.object(gh.time, "time", side_effect=lambda: clock["now"]), \
+                patch.object(self.apps, "call", side_effect=call):
+            gh.audit_apps()
+        self.assertTrue(advanced["done"])
+        self.assertEqual(json.loads(self.audit_path().read_text())["checked_at"], start + 102)
+
     def test_audit_success_with_zero_remaining_defers_next_audit(self):
         start = 1_800_000_000
         reset = start + 900
@@ -1547,7 +1599,7 @@ class SetupInputTests(unittest.TestCase):
         self.assertEqual(verify.call_args.args, ("api", CFG, KEYS))
         self.assertEqual(verify.call_args.kwargs["audit"], True)
         self.assertEqual(verify.call_args.kwargs["persist"], False)
-        self.assertIsInstance(verify.call_args.kwargs["now"], int)
+        self.assertNotIn("now", verify.call_args.kwargs)
         stage.assert_called_once_with(CFG, None, "lock")
         install.assert_called_once()
         self.assertEqual([call.args for call in keys.call_args_list], [

@@ -207,9 +207,9 @@ def app_facts(facts):
 
 
 def require_confirmation(cfg, record, *, now=None):
-    now = int(time.time()) if now is None else int(now)
     with trusted():
         raw, _ = raw_snapshot(Store(AUDIT_SERVICE))
+        now = int(time.time()) if now is None else int(now)
     if raw is None:
         raise Failure("Подтверждение аудита приватности не найдено. Выполните task gh:apps:audit.")
     try:
@@ -251,9 +251,10 @@ def mark_observed(now):
             _save(store, lock, previous, data)
 
 
-def check_rollback(now):
+def check_rollback(now=None):
     with trusted():
         raw, _ = raw_snapshot(Store(AUDIT_SERVICE))
+        now = int(time.time()) if now is None else int(now)
     data = decode_old(raw, validate_audit)
     if data is not None and data["observed_at"] > now:
         raise Failure("Часы рабочего места откатились. Проверка приватности остановлена.")
@@ -264,7 +265,6 @@ def _previous_observed(data):
 
 
 def confirm(cfg, record, facts, *, now=None):
-    now = int(time.time()) if now is None else int(now)
     binding = binding_skeleton(cfg, record)
     apps = {}
     for role in ROLES:
@@ -284,6 +284,7 @@ def confirm(cfg, record, facts, *, now=None):
         store = Store(AUDIT_SERVICE)
         with store.locked() as lock:
             raw, previous = raw_snapshot(store)
+            now = int(time.time()) if now is None else int(now)
             old = decode_old(raw, validate_audit)
             if old is not None and _previous_observed(old) > now:
                 raise Failure("Часы рабочего места откатились. Подтверждение не записано.")
@@ -304,11 +305,11 @@ def confirm(cfg, record, facts, *, now=None):
 
 
 def invalidate(*, now=None):
-    now = int(time.time()) if now is None else int(now)
     with trusted():
         store = Store(AUDIT_SERVICE)
         with store.locked() as lock:
             raw, previous = raw_snapshot(store)
+            now = int(time.time()) if now is None else int(now)
             old = decode_old(raw, validate_audit)
             observed = max(now, _previous_observed(old))
             data = {"schema_version": AUDIT_SCHEMA, "state": "invalidated", "observed_at": observed}
