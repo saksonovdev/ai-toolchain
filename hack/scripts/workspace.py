@@ -1037,7 +1037,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
         if maintenance:
             require("MaintenanceScheduler" in state, "Сначала пройдите приёмку очереди обслуживания.")
         if (command in ("monitor", "maintenance", "tick", "run", "preflight", "start")
-                and "SpecAgent" not in state):
+                and "SpecAgent" not in state
+                and all(role in state for role in ("Scheduler", "PlanAgent", "ReleaseAgent"))):
             sessions(state, save, ("SpecAgent",))
         roles = ("MaintenanceScheduler",) if maintenance else ROLES
         if command == "monitor" and "timer" not in state:
