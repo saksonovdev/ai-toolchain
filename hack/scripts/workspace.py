@@ -675,7 +675,12 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         send("PlanAgent", "Сверь OpenSpec, открытые и закрытые issues и PR. Предложи "
                "недостающие задачи v0.1.0 и v0.2.0 без дублей для " + sha +
                ". Отбери самостоятельные изменения по AGENTS.md и покажи только "
-               "прошедшие task gh:issue:preview предложения." + READ_ONLY)
+               "прошедшие task gh:issue:preview предложения. Для каждой новой задачи "
+               "покажи классификацию по справочнику: тип, область, приоритет, этап "
+               "выпуска, обоснование и источник приоритета — принятая опубликованная "
+               "доска или явное предложение. Подтверди классификацию только чтением "
+               "через GH_BACKGROUND=1 task gh:issue:preview с labels и milestone; "
+               "вывод не является допуском." + READ_ONLY)
         send("ReleaseAgent", "Оцени выпуск по регламенту AutoDev: SHA, CI, SemVer, эффект для "
                "читателей, очередь, PR и рекомендация для " + sha + READ_ONLY)
         state["last_main"] = sha

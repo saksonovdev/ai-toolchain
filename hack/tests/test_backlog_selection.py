@@ -75,6 +75,21 @@ class Selection(unittest.TestCase):
             self.assertEqual(self.select(lane), 7)
             self.assertIsNone(self.select(flow.other(lane)))
 
+    def test_classification_labels_do_not_change_selection_in_both_lanes(self):
+        for lane in (flow.PRIMARY, flow.MAINTENANCE):
+            for issue in self.issues.values():
+                issue["labels"] = [dict(name="agent:maintenance")] if lane == flow.MAINTENANCE else []
+            self.issues[8]["state"] = "open"
+            baseline = self.select(lane)
+            for issue in self.issues.values():
+                issue["labels"].extend([
+                    dict(name="bug"), dict(name="area:github"),
+                    dict(name="priority:P0"), dict(name="status:blocked"),
+                    dict(name="foreign-label"),
+                ])
+            self.assertEqual(self.select(lane), baseline)
+            self.issues[8]["state"] = "open"
+
     def test_defaults_and_order(self):
         with patch.object(plan, "fetch", return_value=self.files):
             self.assertEqual(plan.candidates(self.api, [6, 5, 4, 2, 1])[-1], [5, 6, 4, 1, 2])

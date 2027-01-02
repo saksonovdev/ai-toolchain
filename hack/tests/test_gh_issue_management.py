@@ -292,12 +292,13 @@ class ManagementTests(unittest.TestCase):
         self.assertFalse(self.api.writes)
 
     def test_classification_snapshot_permissions_closed_and_lost_response(self):
-        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        labels = ["bug", "area:github", "priority:P2"]
+        data = self.data("classify", labels=labels, milestone="v0.1.0")
         self.api.issue["body"] = "Новое описание"
         self.assertRaises(Failure, self.manage, data)
         self.assertFalse(self.api.writes)
         self.api.issue["body"] = None
-        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        data = self.data("classify", labels=labels, milestone="v0.1.0")
         self.api.resources[ROOT + "/collaborators/example/permission"]["permission"] = "read"
         self.assertRaises(Failure, self.manage, data)
         self.api.resources[ROOT + "/collaborators/example/permission"]["permission"] = "admin"
@@ -307,17 +308,18 @@ class ManagementTests(unittest.TestCase):
         self.api.links.update(totalCount=1, nodes=[
             {"number": 8, "state": "MERGED", "repository": {"databaseId": 10}},
         ])
-        plan = self.classification(labels=["bug"], milestone="v0.1.0")
+        plan = self.classification(labels=labels, milestone="v0.1.0")
         self.assertIn("closed", plan["blockers"])
         self.assertRaises(Failure, self.manage,
-                          self.data("classify", labels=["bug"], milestone="v0.1.0"))
+                          self.data("classify", labels=labels, milestone="v0.1.0"))
         self.api.issue["state"] = "open"
         self.api.links["nodes"] = []
         self.api.links["totalCount"] = 0
         self.assertFalse(self.api.writes)
 
         self.api.lose_response = True
-        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        labels = ["bug", "area:github", "priority:P2"]
+        data = self.data("classify", labels=labels, milestone="v0.1.0")
         result = self.manage(data)
         self.assertEqual(result["status"], "observed")
         self.assertTrue(result["changed"])
@@ -326,18 +328,88 @@ class ManagementTests(unittest.TestCase):
 
     def test_classification_lost_response_requires_read_only_reconciliation(self):
         self.api.ignore = self.api.lose_response = True
-        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        labels = ["bug", "area:github", "priority:P2"]
+        data = self.data("classify", labels=labels, milestone="v0.1.0")
         self.assertRaises(Failure, self.manage, data)
         self.assertEqual(len(self.api.writes), 1)
-        other = self.data("classify", labels=["documentation"], milestone="v0.1.0")
+        other = self.data("classify", labels=["documentation", "area:github", "priority:P2"], milestone="v0.1.0")
         self.assertRaises(Failure, self.manage, other)
         self.assertEqual(len(self.api.writes), 1)
-        self.api.issue["labels"] = [{"name": "bug"}]
+        self.api.issue["labels"] = [{"name": name} for name in labels]
         self.api.issue["milestone"] = {"number": 1, "title": "v0.1.0"}
         recovered = self.manage(data)
         self.assertEqual(recovered["status"], "observed")
         self.assertTrue(recovered["changed"])
         self.assertEqual(len(self.api.writes), 1)
+
+    def test_accepted_board_priority_is_reflected_and_overrides_explicit_label(self):
+        self.api.label("priority:P3", 1)
+        cards = {7: (70, {"labels": ["P1"]})}
+        with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
+                patch.object(management.backlog_selection, "snapshot",
+                             return_value=("a" * 40, cards)) as read:
+            plan = self.classification(labels=["bug", "area:github", "priority:P3"],
+                                       milestone="v0.1.0")
+            self.assertEqual(plan["status"], "planned")
+            self.assertEqual(plan["classification"]["priority"], "priority:P1")
+            self.assertEqual(plan["classification"]["priority_source"], "board")
+            self.assertEqual(plan["priority"]["source"], "board")
+            self.assertTrue(plan["priority"]["card"])
+            self.assertEqual(plan["desired"]["labels"],
+                             ["area:github", "bug", "priority:P1"])
+            self.assertIn("priority:P1", plan["labels"]["add"])
+            result = self.manage(self.data("classify", labels=["bug", "area:github", "priority:P3"],
+                                           milestone="v0.1.0"))
+            self.assertEqual(result["status"], "observed")
+            names = [item["name"] if isinstance(item, dict) else item
+                     for item in self.api.issue["labels"]]
+            self.assertIn("priority:P1", names)
+            self.assertNotIn("priority:P3", names)
+            read.assert_called()
+
+    def test_accepted_board_default_priority_is_p2_and_conflicts_block(self):
+        with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
+                patch.object(management.backlog_selection, "snapshot",
+                             return_value=("a" * 40, {7: (70, {"labels": []})})):
+            plan = self.classification(labels=["bug", "area:github"], milestone="v0.1.0")
+            self.assertEqual(plan["classification"]["priority"], "priority:P2")
+            self.assertEqual(plan["classification"]["priority_source"], "board")
+            result = self.manage(self.data("classify", labels=["bug", "area:github"],
+                                           milestone="v0.1.0"))
+            self.assertEqual(result["status"], "observed")
+            self.assertTrue(result["changed"])
+        before = len(self.api.writes)
+        with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
+                patch.object(management.backlog_selection, "snapshot",
+                             return_value=("a" * 40,
+                                           {7: (70, {"labels": ["P0", "P1"]})})):
+            plan = self.classification(labels=["bug", "area:github"], milestone="v0.1.0")
+            self.assertIn("priority-conflict", plan["blockers"])
+            self.assertRaises(Failure, self.manage,
+                              self.data("classify", labels=["bug", "area:github"],
+                                        milestone="v0.1.0"))
+        self.assertEqual(len(self.api.writes), before)
+
+    def test_board_snapshot_error_and_missing_priority_block(self):
+        with patch.object(management.flow, "BACKLOG_ACCEPTED", True), \
+                patch.object(management.backlog_selection, "snapshot",
+                             side_effect=Failure("снимок")):
+            plan = self.classification(labels=["bug", "area:github", "priority:P2"],
+                                       milestone="v0.1.0")
+            self.assertIn("board-error", plan["blockers"])
+            self.assertRaises(Failure, self.manage,
+                              self.data("classify", labels=["bug", "area:github", "priority:P2"],
+                                        milestone="v0.1.0"))
+        with patch.object(management.flow, "BACKLOG_ACCEPTED", False), \
+                patch.object(management.backlog_selection, "snapshot") as read:
+            plan = self.classification(labels=["bug", "area:github"], milestone="v0.1.0")
+            self.assertIn("missing-priority", plan["blockers"])
+            self.assertEqual(plan["priority"]["source"], "missing")
+            self.assertRaises(Failure, self.manage,
+                              self.data("classify", labels=["bug", "area:github"],
+                                        milestone="v0.1.0"))
+            read.assert_not_called()
+        self.assertFalse(self.api.writes)
 
     def test_existing_labels_operations_reject_forbidden_catalog_groups(self):
         for label in ("status:blocked", "status:review", "agent:ready", "agent:paused"):

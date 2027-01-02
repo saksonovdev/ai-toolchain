@@ -5,9 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 from urllib.parse import quote
 
 import agent_workflows as flow
+import backlog_selection
 from gh_issues import actor, inspect_issue, label_names, number, require, text
 from local_config import Failure, Store
 
@@ -135,6 +137,58 @@ def validate_desired(labels, milestone):
         require(milestone in RELEASE_STAGES, "Выберите согласованный этап выпуска.")
 
 
+def proposal_classification(labels, milestone):
+    """Проверяет классификацию новой задачи без обращения к GitHub и доски."""
+    require(isinstance(labels, list) and all(
+        isinstance(name, str) and name and name == name.strip() for name in labels),
+        "Передайте метки классификации списком непустых строк.")
+    duplicates = sorted({name for name in labels if labels.count(name) > 1})
+    require(not duplicates, "Уберите повторяющиеся метки классификации.")
+    invalid = sorted({name for name in labels if name not in MANAGED_LABELS})
+    require(not invalid, "Выберите только метки классификации; status:* и agent:* не изменяются.")
+    selected = {}
+    for group, members in GROUPS.items():
+        present = sorted(name for name in labels if name in members)
+        require(len(present) == 1, f"Выберите одну метку категории {group}.")
+        selected[group] = present[0]
+    require(isinstance(milestone, str) and milestone in RELEASE_STAGES,
+            "Выберите согласованный этап выпуска.")
+    return {
+        "labels": sorted(labels), "type": selected["type"], "area": selected["area"],
+        "priority": selected["priority"], "milestone": milestone,
+        "priority_source": "proposal",
+    }
+
+
+def board_priority(api, issue_number, issue_id=None):
+    """Читает принятую опубликованную доску; локальные черновики не используются."""
+    if not flow.BACKLOG_ACCEPTED:
+        return {"accepted": False, "card": False, "priority": None, "source": None,
+                "error": False, "conflict": False}
+    try:
+        _, cards = backlog_selection.snapshot(api)
+    except (Failure, ValueError, KeyError, TypeError, AttributeError, OSError,
+            subprocess.SubprocessError):
+        return {"accepted": True, "card": False, "priority": None, "source": None,
+                "error": True, "conflict": False}
+    row = cards.get(issue_number)
+    if row is None:
+        return {"accepted": True, "card": False, "priority": None, "source": None,
+                "error": False, "conflict": False}
+    card_id, meta = row
+    if issue_id is not None and card_id != issue_id:
+        return {"accepted": True, "card": True, "priority": None, "source": "board",
+                "error": True, "conflict": False}
+    order = backlog_selection.rank(meta)
+    if order is None:
+        return {"accepted": True, "card": True, "priority": None, "source": "board",
+                "error": False, "conflict": True}
+    priority = f"priority:{order[0]}"
+    require(priority in PRIORITIES, "Неизвестный приоритет принятой доски.")
+    return {"accepted": True, "card": True, "priority": priority, "source": "board",
+            "error": False, "conflict": False}
+
+
 def milestones(api):
     rows = api.pages(f"/repos/{api.repo}/milestones?state=open")
     require(isinstance(rows, list), "Неполная выдача этапов выпуска GitHub.")
@@ -167,7 +221,7 @@ def group_conflicts(names):
     return result
 
 
-def plan_result(view, labels, milestone_spec, available, active_issue):
+def plan_result(view, labels, milestone_spec, available, active_issue, board=None):
     issue = view["issue"]
     raw = [text(label["name"]) for label in issue["labels"]]
     current_managed = sorted({_MANAGED[name.lower()] for name in raw if name.lower() in _MANAGED})
@@ -176,9 +230,26 @@ def plan_result(view, labels, milestone_spec, available, active_issue):
     current_title, current_number = issue_milestone(issue)
     current_conflicts = group_conflicts(current_managed)
     desired_managed = sorted(set(name for name in labels if name in MANAGED_LABELS))
-    desired_conflicts = group_conflicts(desired_managed)
     duplicates = sorted({name for name in labels if labels.count(name) > 1})
     unknown_desired = sorted({name for name in labels if name not in MANAGED_LABELS})
+    board = board or {"accepted": False, "card": False, "priority": None, "source": None,
+                      "error": False, "conflict": False}
+    card_priority = bool(board.get("card") and board.get("priority")
+                         and not board.get("error") and not board.get("conflict"))
+    if card_priority:
+        desired_managed = sorted(
+            [name for name in desired_managed if name not in PRIORITIES] + [board["priority"]])
+    explicit = sorted(name for name in desired_managed if name in PRIORITIES)
+    if card_priority:
+        priority_source = "board"
+        priority = board["priority"]
+    elif explicit:
+        priority_source = "proposal"
+        priority = explicit[0]
+    else:
+        priority_source = "missing"
+        priority = None
+    desired_conflicts = group_conflicts(desired_managed)
     unknown_current_stage = current_title if current_title is not None and current_title not in RELEASE_STAGES else None
     unknown_milestones = []
     unavailable_milestones = []
@@ -203,18 +274,30 @@ def plan_result(view, labels, milestone_spec, available, active_issue):
     paused = admission["paused"]
     pause_blocks = bool(paused or (admission["pause_at"] and not admission["fresh_resume"]))
     blockers = []
-    if issue["state"] != "open":
+    if view["issue"]["state"] != "open":
         blockers.append("closed")
     if active_issue:
         blockers.append("active")
     if pause_blocks:
         blockers.append("paused")
+    if board.get("error"):
+        blockers.append("board-error")
+    if board.get("conflict"):
+        blockers.append("priority-conflict")
     if duplicates:
         blockers.append("duplicate-labels")
     if desired_conflicts or current_conflicts:
         blockers.append("label-conflict")
     if unknown_desired:
         blockers.append("unknown-label")
+    if priority is None and not board.get("error") and not board.get("conflict"):
+        blockers.append("missing-priority")
+    if not any(name in TYPES for name in desired_managed):
+        blockers.append("missing-type")
+    if not any(name in AREAS for name in desired_managed):
+        blockers.append("missing-area")
+    if milestone_spec not in RELEASE_STAGES:
+        blockers.append("missing-stage")
     if unknown_milestones:
         blockers.append("unknown-stage")
     if unavailable_milestones:
@@ -222,18 +305,28 @@ def plan_result(view, labels, milestone_spec, available, active_issue):
     if unknown_current_stage and milestone_spec is KEEP:
         blockers.append("unknown-stage")
     no_changes = (not add and not remove and not milestone_changed
-                  and not duplicates and not desired_conflicts and not unknown_desired
-                  and not unknown_milestones and not unavailable_milestones)
+                  and not blockers)
+    classification = {
+        "type": next((name for name in desired_managed if name in TYPES), None),
+        "area": next((name for name in desired_managed if name in AREAS), None),
+        "priority": priority, "milestone": target_title,
+        "priority_source": priority_source,
+    }
     return {
         "issue": number(issue["number"]),
         "operation": "plan-classification",
         "status": "blocked" if blockers else "planned",
         "current": {"labels": sorted(raw), "milestone": current_title},
-        "desired": {"labels": sorted(labels), "milestone": target_title},
+        "desired": {"labels": sorted(desired_managed), "milestone": target_title},
         "labels": {"add": add, "remove": remove, "keep": keep},
         "milestone": {
             "current": current_title, "desired": target_title,
             "number": target_number, "changed": milestone_changed,
+        },
+        "classification": classification,
+        "priority": {
+            "label": priority, "source": priority_source,
+            "card": bool(board.get("card")), "accepted": bool(board.get("accepted")),
         },
         "preserved": foreign,
         "unknown_labels": {"desired": unknown_desired, "current": unknown_current},
@@ -270,6 +363,7 @@ def classification_result(data, key, snapshot, summary):
         "issue": data["issue"], "operation": "classify", "request_id": key,
         "snapshot": snapshot, "status": "observed", "changed": summary["changed"],
         "labels": summary["labels"], "milestone": summary["milestone"],
+        "classification": summary.get("classification"),
     }
 
 
@@ -287,7 +381,8 @@ def plan_classification(api, data):
         active.extend(row["attempt"] for row in held)
         view = inspect_issue(api, data, allow_closed=True)
         active_issue = any(row and row["issue"] == data["issue"] for row in active)
-        return plan_result(view, labels, milestone, milestones(api), active_issue)
+        board = board_priority(api, data["issue"], view["issue"]["id"])
+        return plan_result(view, labels, milestone, milestones(api), active_issue, board)
 
 
 def classify(api, data):
@@ -334,13 +429,14 @@ def classify(api, data):
         require(not admission["paused"] and (not admission["pause_at"] or admission["fresh_resume"])
                 and view["snapshot"] == data["snapshot"],
                 "Проверьте паузу, актуальные обсуждения и права участников.")
-        plan = plan_result(view, labels, milestone_spec, milestones(api), active_issue)
+        board = board_priority(api, data["issue"], issue["id"])
+        plan = plan_result(view, labels, milestone_spec, milestones(api), active_issue, board)
         require(not plan["blockers"], "Классификация конфликтует с метками, этапом, паузой или выдачей.")
         require(inspect_issue(api, data, allow_closed=True)["snapshot"] == view["snapshot"],
                 "Обсуждения или права изменились. Получите новый снимок.")
         raw = [text(label["name"]) for label in issue["labels"]]
         foreign = sorted(name for name in raw if name.lower() not in _MANAGED)
-        target_labels = sorted(set(foreign) | set(labels))
+        target_labels = sorted(set(foreign) | set(plan["desired"]["labels"]))
         target = {
             "labels": target_labels,
             "milestone_title": plan["milestone"]["desired"],
@@ -356,6 +452,7 @@ def classify(api, data):
             "labels": {"add": plan["labels"]["add"], "remove": plan["labels"]["remove"]},
             "milestone": {"current": plan["milestone"]["current"],
                           "desired": plan["milestone"]["desired"]},
+            "classification": plan["classification"],
         }
         row = history[key] = {
             "issue_id": issue["id"], "repo_id": api.repo_id, "bot": api.bots["develop"]["id"],
