@@ -22,6 +22,7 @@ import gh_runtime as gh
 import recovery
 import reconciliation
 import scheduling
+import spec_agent
 from gh_issues import require
 from local_config import Failure, Store, VersionChanged, git, version
 
@@ -32,10 +33,11 @@ OWNER = 226251363
 NAME = "ai-toolchain:implement-issue"
 WAKE_NAME = NAME + ":wake"
 WAKE_TRIGGER = ("at",)
-ROLES = ("Scheduler", "PlanAgent", "ReleaseAgent")
+ROLES = ("Scheduler", "PlanAgent", "ReleaseAgent", "SpecAgent")
 DISPLAY = {"Scheduler": "SchedulerAgent · основная очередь",
            "MaintenanceScheduler": "SchedulerAgent · обслуживание",
-           "CodeReviewAgent": "ReviewAgent"}
+           "CodeReviewAgent": "ReviewAgent",
+           "SpecAgent": "SpecAgent"}
 AUTOMATION = "/api/experimental/automation"
 TREES = ROOT.parent / "ai-toolchain.worktrees"
 TRIGGER = {"type": "every", "every": "15 minutes", "tz": "Europe/Moscow"}
@@ -565,6 +567,50 @@ def observations_available(client):
     return True
 
 
+def spec_version(view, sha):
+    return spec_agent.input_version(
+        view["issue"], sha, spec_agent.rules_version(ROOT))
+
+
+def spec_gate(client, state, view, sha, send):
+    spec_root = Path.cwd()
+    issue = view["issue"]["number"]
+    version = spec_version(view, sha)
+    status = spec_agent.status(issue, version, root=spec_root)
+    if status == "request":
+        now = int(time.time())
+        spec_agent.begin_prompt(issue, version, sha, view["snapshot"], now, root=spec_root)
+        send("SpecAgent",
+             f"Проверь требования и критерии задачи #{issue} до реализации. "
+             f"Вход: issue={issue}, snapshot={view['snapshot']}, base={sha}, "
+             f"version={version}, rules={spec_agent.rules_version(ROOT)}. "
+             "Изучай решения владельца, OpenSpec, ADR, конвенции, код и тесты только чтением. "
+             "Верни ровно один результат: ready, decision или question по контракту "
+             f"{ROOT / 'docs/agents/spec-agent.md'}. Не выдавай допуск, не меняй паузу, "
+             "права, метки и файлы рабочего дерева, не публикуй и не используй личный gh. "
+             "Запиши результат без ключей командой: /bin/sh "
+             f"\"{ROOT}/hack/scripts/spec-agent-cli.sh\" record с JSON "
+             f"{{\"issue\":{issue},\"version\":\"{version}\",\"result\":...}} через stdin. "
+             "Если безопасного решения в согласованных границах нет, выбери question с причиной "
+             "scope, acceptance, rights, owner-decision или irreversible, минимум двумя вариантами, "
+             "рекомендацией и условием продолжения; независимые вопросы объедини в один результат.")
+        spec_agent.finish_prompt(issue, version, "sent", int(time.time()), root=spec_root)
+        return "spec-requested"
+    if status == "reconcile-prompt":
+        raise Failure("Сверьте доставку поручения SpecAgent до повтора.")
+    if status == "waiting-result":
+        return "waiting-spec"
+    if status in ("waiting-owner", "reconcile-delivery"):
+        spec_agent.ensure_delivery(client, REPO, issue, version, int(time.time()), root=spec_root)
+        record = spec_agent.get(issue, root=spec_root)
+        candidate = spec_agent.answer_candidate(record, view["comments"], OWNER, version=version)
+        if candidate is not None:
+            spec_agent.accept_answer(issue, version, candidate, OWNER, int(time.time()), root=spec_root)
+            return "ready"
+        return "waiting-owner"
+    return "ready"
+
+
 def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
     root = "/repos/" + REPO
     maintenance = lane == flow.MAINTENANCE
@@ -634,14 +680,35 @@ def tick(client, state, sha, save=lambda: None, lane=flow.PRIMARY):
         return "finished"
     if not state["enabled"]:
         return "monitor"
+    spec_root = Path.cwd()
+    for waiting_issue in spec_agent.waiting_issues(root=spec_root):
+        view = flow.gh_issues.run(client, "issue",
+                                  {"issue": waiting_issue, "allow_closed": True})
+        if (view.get("issue", {}).get("state", "open") != "open"
+                or flow.route(view["issue"]) != lane):
+            continue
+        spec_gate(client, state, view, sha, send)
+    spec_held = spec_agent.waiting_issues(root=spec_root)
+    capture = {}
     with gh_budget.observation():
-        selected = issues and flow.select(client, lane, queue=issues)[0]
+        selected = issues and flow.select(client, lane, queue=issues,
+                                          held_extra=spec_held, capture=capture, root=spec_root)[0]
     if selected:
-        scope = (" Обслуживание: только Scheduler, восстановление, GitHub CLI, ревью, CI и их тесты. "
-                 "При иной цели, включая книгу, остановись." if maintenance else "")
-        send(scheduler, SCHEDULE.replace("checkout:verify", "checkout:verify" + option)
-             .replace("issue:run", "issue:run" + option) + scope)
-        return "scheduled"
+        action = spec_gate(client, state, capture.get("view"), sha, send)
+        if action == "ready":
+            scope = (" Обслуживание: только Scheduler, восстановление, GitHub CLI, ревью, CI и их тесты. "
+                     "При иной цели, включая книгу, остановись." if maintenance else "")
+            send(scheduler, SCHEDULE.replace("checkout:verify", "checkout:verify" + option)
+                 .replace("issue:run", "issue:run" + option) + scope)
+            result = "scheduled"
+        else:
+            result = action
+        if spec_held:
+            spec_agent.observe_tick(int(time.time()),
+                                    waiting=spec_agent.waiting_issues(root=spec_root),
+                                    independent=bool(spec_held and selected),
+                                    scheduled=action == "ready", root=spec_root)
+        return result
     return "empty"
 
 
@@ -664,7 +731,32 @@ def launch(state, cfg, reuse=False, issue=None):
         require(binding()[0] == cfg)
         if issue is not None:
             reconciliation.initialize(state, issue, reuse)
+        spec_note = ""
+        if issue is not None:
+            version = spec_version({"issue": issue}, state["base_sha"])
+            require(spec_agent.status(state["issue"], version, root=ROOT) == "ready",
+                    "Требуется положительное решение SpecAgent. Повторите такт.")
+            record = spec_agent.get(state["issue"], root=ROOT)
+            if record and record["kind"] == "question":
+                spec_agent.consume(state["issue"], version, state["attempt"],
+                                   int(time.time()), root=ROOT)
+                spec_note = ("Ответ владельца по вопросу SpecAgent: "
+                             + record["answer"]["body"]
+                             + ". Обнови OpenSpec и критерии задачи с учётом ответа, "
+                               "затем продолжай реализацию в этой попытке один раз.")
+            elif record and record["kind"] == "decision":
+                spec_note = ("Решение SpecAgent (проект OpenSpec): "
+                             + record["result"]["rationale"] + "; проверки: "
+                             + "; ".join(record["result"]["tests"]))
+            elif record and record["kind"] == "ready":
+                spec_note = ("SpecAgent подтвердил полноту требований: "
+                             + "; ".join(record["result"]["references"]))
         flow.worker(state, f"""Режим workspace: текущее дерево уже создано для задачи.
+{spec_note}
+Если требований всё ещё недостаточно, остановись и передай вопрос владельцу без записи в GitHub:
+/bin/sh "{ROOT}/hack/scripts/spec-agent-cli.sh" question с JSON через stdin
+{{"issue":{state['issue']},"attempt":"{state.get('attempt')}","version":"{spec_version({'issue': issue}, state['base_sha']) if issue is not None else ''}","result":{{"kind":"question",...}}}}.
+Не продолжай реализацию до ответа. SpecAgent не даёт допуск и не снимает паузу.
 Для всех записей CLI, включая commit и review, передавай issue, source=queue, snapshot,
 cleared=true, generation={state.get('attempt')}, при наличии PR также pr и base_sha.
 Передай эти параметры независимому ревьюеру. Не повторяй подтверждённую запись.
@@ -691,8 +783,10 @@ def workspace_snapshot(store, initialize=False):
     return state, previous
 
 
-def checked_timer(state, create=False, roles=ROLES):
+def checked_timer(state, create=False, roles=ROLES, optional=()):
     for role in roles:
+        if role in optional and role not in state:
+            continue
         require(role in state and check_session(role, oc("get", "/api/session/" + state[role]))
                 == state[role], "Сверьте сессии OpenCode.")
     return timer(state, create=create)
@@ -704,7 +798,7 @@ def automation_status(store, sha=None):
             state, previous = workspace_snapshot(store)
         except VersionChanged:
             continue
-        item = checked_timer(state)
+        item = checked_timer(state, optional=("SpecAgent",))
         attempt = pending()
         details = {"main_update": Store("github-main-update").snapshot()[0]}
         if "MaintenanceScheduler" in state:
@@ -740,6 +834,10 @@ def automation_status(store, sha=None):
             public = {k: v for k, v in state.items()
                       if k not in ("observations", "lane_schedules")}
             schedule = state.get("schedule") or {"last_wake": None, "next_check": None}
+            details["spec_agent"] = {
+                **spec_agent.report(root=Path.cwd()),
+                "waiting": spec_agent.public_waiting(root=Path.cwd()),
+            }
             return {**public, **details, **schedule_fields(schedule), "schedule": schedule,
                     "status": item["status"], "attempt": attempt or "idle"}
     raise Failure("Состояние workspace менялось во время проверки. Повторите чтение статуса.")
@@ -929,6 +1027,9 @@ def configure(command, client, sha, lane=flow.PRIMARY):
         sending = "maintenance_sending" if maintenance else "sending"
         if maintenance:
             require("MaintenanceScheduler" in state, "Сначала пройдите приёмку очереди обслуживания.")
+        if (command in ("monitor", "maintenance", "tick", "run", "preflight", "start")
+                and "SpecAgent" not in state):
+            sessions(state, save, ("SpecAgent",))
         roles = ("MaintenanceScheduler",) if maintenance else ROLES
         if command == "monitor" and "timer" not in state:
             session_plan(state)
@@ -994,6 +1095,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
                 _, schedule = apply_schedule(state, item, lane, start, plan_data, now_end)
                 save()
             return {"status": result, "step": result, "sha": sha, **observed,
+                    "spec_agent": {**spec_agent.report(root=Path.cwd()),
+                                   "waiting": spec_agent.public_waiting(root=Path.cwd())},
                     **schedule_fields(schedule)}
         if command in ("start", "monitor"):
             save()
@@ -1158,6 +1261,9 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
             view = flow.gh_issues.run(client, "issue", {"issue": attempt["issue"]})
             require(view["snapshot"] == attempt["snapshot"] and view["issue"]["id"] == attempt["issue_id"]
                     and flow.route(view["issue"]) == lane)
+            require(spec_agent.status(attempt["issue"], spec_version(view, sha),
+                                      root=Path.cwd()) == "ready",
+                    "Требуется положительное решение SpecAgent. Повторите такт.")
             # Конкурирующий такт может удерживать workspace. До записи
             # pending можно безопасно отложить выдачу до следующего такта.
             latest = configure("preflight", client, sha, lane)
@@ -1178,7 +1284,8 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
             response = flow.handle(client, "implement-issue", {}, preflight=preflight,
                                    refresh=lambda: api(cfg, record, required={"checks": "read"}),
                                    confirm_result=reconciliation.confirm_merge, lane=lane,
-                                   retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
+                                   retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None,
+                                   root=ROOT)
         except BaseException:
             issue = worker_issue()
             if issue:

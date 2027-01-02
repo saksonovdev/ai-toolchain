@@ -15,6 +15,7 @@ import gh_issues
 import gh_pr
 import gh_review
 import gh_runtime
+import spec_agent
 from gh_git import _git, _identity
 from gh_issues import number, require
 from local_config import Failure, Store
@@ -690,7 +691,8 @@ def check_effects(api, ops, view, base, journal):
         require(owner is None or owner == {"idle": True}, UNKNOWN)
 
 
-def transition(api, attempt, ops, view, base, oc, journal, session, dispatch, restored=None):
+def transition(api, attempt, ops, view, base, oc, journal, session, dispatch, restored=None,
+               waiting=None):
     store, lock, previous, rows = dispatch
     check_effects(api, ops, view, base, journal)
     issue = ops.state["issue"]
@@ -706,8 +708,11 @@ def transition(api, attempt, ops, view, base, oc, journal, session, dispatch, re
         # При сбое до замены манифеста остаётся pending с погашенным поколением.
         ops.save(generation=secrets.token_hex(16))
         state = {"status": "idle", "repo_id": api.repo_id}
-        rows = [*rows, dict(attempt=attempt, session=session, generation=ops.state["generation"],
-                            pause_at=view["admission"]["pause_at"], pr=ops.pull_number())]
+        row = dict(attempt=attempt, session=session, generation=ops.state["generation"],
+                   pause_at=view["admission"]["pause_at"], pr=ops.pull_number())
+        if waiting is not None:
+            row["waiting"] = waiting
+        rows = [*rows, row]
     with directory(ROOT), Store("github-reservation").locked():
         lane = attempt.get("lane", flow.PRIMARY)
         peers = []
@@ -729,6 +734,33 @@ def resume(api, attempt, cfg, base, oc, dispatch=None):
             gh_issues.timestamp(view["admission"]["pause_at"])
             transition(api, attempt, ops, view, base, oc, journal, session, dispatch)
             return "suspended"
+        version = spec_agent.input_version(
+            view["issue"], base, spec_agent.rules_version())
+        question = spec_agent.pending_question(attempt["issue"], attempt["attempt"], root=ROOT)
+        if question is not None:
+            require(question["version"] == version,
+                    "Изменились требования или база вопроса. Сверьте вопрос SpecAgent до продолжения.")
+            if dispatch:
+                spec_agent.ensure_delivery(api, api.repo, attempt["issue"], version,
+                                           int(__import__("time").time()), root=ROOT)
+                view = gh_issues.run(api, "issue", {"issue": attempt["issue"]})
+                candidate = spec_agent.answer_candidate(
+                    question, view["comments"], spec_agent.OWNER_ID, version=version)
+                if candidate is None:
+                    transition(
+                        api, attempt, ops, view, base, oc, journal, session, dispatch,
+                        waiting={"reason": "waiting-owner",
+                                 "question_id": question["delivery"]["question_id"],
+                                 "question_version": version})
+                    return "suspended"
+                spec_agent.accept_answer(attempt["issue"], version, candidate,
+                                         spec_agent.OWNER_ID, int(__import__("time").time()),
+                                         root=ROOT)
+        record = spec_agent.get(attempt["issue"], root=ROOT)
+        if (record and record["version"] == version and record["kind"] == "question"
+                and record["answer"] is not None):
+            spec_agent.consume(attempt["issue"], version, attempt["attempt"],
+                               int(__import__("time").time()), root=ROOT)
         step = choose(api, ops, view, base, journal)
         if step in ("confirmed", "waiting-ci"):
             return step
@@ -746,8 +778,13 @@ def resume(api, attempt, cfg, base, oc, dispatch=None):
         instructions = flow.autodev_prompt()
         generation = secrets.token_hex(16)
         ops.save(generation=generation, sending=key)
+        answer = ""
+        if record and record["version"] == version and record["kind"] == "question" \
+                and record["answer"] is not None:
+            answer = (" Ответ владельца по вопросу SpecAgent: " + record["answer"]["body"]
+                      + ". Учти его в OpenSpec и критериях, не повторяй подтверждённое.")
         text = (f"Продолжи только текущую попытку {attempt['attempt']} source=queue issue={attempt['issue']}. "
-                f"Шаг: {step}. Снимок {view['snapshot']}, база {base}. Доверенная main: {ROOT}. "
+                f"Шаг: {step}. Снимок {view['snapshot']}, база {base}. Доверенная main: {ROOT}.{answer} "
                 f"Передавай generation={generation} во всех записях CLI, в том числе независимому ревьюеру. "
                 "Сверь Git, допуск владельца, права и указания людей перед записью. "
                 "Сохрани дерево, ветку и PR. Не повторяй подтверждённое. Ревью только в отдельной сессии ReviewAgent. "
@@ -773,9 +810,26 @@ def restore(api, lane, cfg, base, oc):
             if issue["state"] == "closed":
                 continue
             status = view["admission"]
-            if status["paused"] or not status["fresh"] or not status["fresh_resume"]:
-                continue
-            require(gh_issues.timestamp(status["pause_at"]) >= gh_issues.timestamp(row["pause_at"]), STALE)
+            waiting = row.get("waiting")
+            if waiting is not None:
+                if status["paused"] or not status["fresh"] or (
+                        status["pause_at"] and not status["fresh_resume"]):
+                    continue
+                version = spec_agent.input_version(
+                    issue, base, spec_agent.rules_version())
+                if (waiting["question_version"] != version
+                        or waiting["reason"] != "waiting-owner"):
+                    continue
+                record = spec_agent.get(issue["number"], root=ROOT)
+                if (not record or record["version"] != version or record["kind"] != "question"
+                        or record["answer"] is None):
+                    continue
+                spec_agent.consume(issue["number"], version, attempt["attempt"],
+                                   int(__import__("time").time()), root=ROOT)
+            else:
+                if status["paused"] or not status["fresh"] or not status["fresh_resume"]:
+                    continue
+                require(gh_issues.timestamp(status["pause_at"]) >= gh_issues.timestamp(row["pause_at"]), STALE)
             if not flow.independent(view["issue"]):
                 continue
             session, active = worker_session(attempt, oc)

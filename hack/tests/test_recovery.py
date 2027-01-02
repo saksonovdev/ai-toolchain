@@ -235,7 +235,9 @@ subprocess.run = fake_run
             self.now.return_value += seconds
 
         self.mock(ws.time, "sleep").side_effect = wait
-        with patch.dict(os.environ, RETRY=attempt["attempt"]), patch.object(os, "umask"):
+        with patch.dict(os.environ, RETRY=attempt["attempt"]), patch.object(os, "umask"), \
+                patch.object(ws, "spec_version", return_value="d" * 64), \
+                patch.object(ws.spec_agent, "status", return_value="ready"):
             self.assertEqual(ws.main("run")["status"], "completed")
         launch.assert_called_once()
         notify.assert_not_called()

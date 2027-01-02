@@ -190,6 +190,85 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(self.pause_tick(), "reconcile:assign")
         self.assertEqual(self.prompts, ["/api/session/ses_test/prompt"])
 
+    def test_waiting_owner_suspend_independent_and_single_return(self):
+        self.paused_worker()
+        self.view["admission"].update(paused=False, fresh=["rocket"],
+                                      pause_at=None, fresh_resume=[])
+        self.view["issue"]["issue_dependencies_summary"] = {"blocked_by": 0}
+        self.view["comments"] = []
+        result = {
+            "kind": "question", "reason": "owner-decision",
+            "questions": [{
+                "summary": "Какой порядок приоритетов?",
+                "options": [
+                    {"label": "Ordinal", "effect": "Ручной порядок"},
+                    {"label": "Номер", "effect": "Только номер"},
+                ],
+                "recommendation": "Ordinal",
+                "continuation": "Владелец утверждает порядок",
+            }],
+        }
+        version = rc.spec_agent.input_version(
+            self.view["issue"], BASE, rc.spec_agent.rules_version())
+        rc.spec_agent.record_result(7, version, result, attempt=ATTEMPT["attempt"],
+                                    now=100, root=self.root)
+        rc.spec_agent.confirm_delivery(7, version, 500, 100, 100, root=self.root)
+        # Живой исполнитель не позволяет освободить выдачу.
+        self.active["ses_test"] = {}
+        self.assertEqual(self.pause_tick(), "waiting-worker")
+        self.active.clear()
+        self.assertEqual(self.pause_tick(), "suspended")
+        rows = []
+        current, _ = rc.flow.read_state(self.store, 11, suspended=rows)
+        self.assertIsNone(current)
+        self.assertEqual(rows[0]["waiting"], {
+            "reason": "waiting-owner", "question_id": rc.spec_agent.get(7, root=self.root)["delivery"]["question_id"],
+            "question_version": version})
+        self.assertIsNone(rows[0]["pause_at"])
+        # B независима и выбирается, C зависит от A и ждёт.
+        for n, summary in ((8, {"blocked_by": 1}), (10, {"blocked_by": 0})):
+            self.views[n] = dict(
+                self.view,
+                issue=dict(ISSUE, number=n, id=100 + n,
+                           issue_dependencies_summary=summary),
+                admission=dict(paused=False, fresh=["rocket"], pause_at=None, fresh_resume=[]))
+        queue = [self.view["issue"], self.views[8]["issue"], self.views[10]["issue"]]
+        rc.gh_issues.run.side_effect = lambda api, cmd, data: (
+            queue if cmd == "queue" else self.views.get(data["issue"], self.view))
+        self.assertEqual(rc.flow.select(self.api, queue=queue,
+                                         held_extra=rc.spec_agent.waiting_issues(root=self.root))[0]["issue"], 10)
+        self.assertIn(7, rc.spec_agent.waiting_issues(root=self.root))
+        # Пауза или потеря допуска не позволяют вернуть A.
+        self.view["admission"].update(paused=True, pause_at="2027-01-02T09:00:00Z")
+        self.assertIsNone(rc.restore(self.api, "primary", {}, BASE, self.oc))
+        self.view["admission"].update(paused=False, pause_at=None)
+        # Неправильная версия ответа не продолжает попытку.
+        wrong = {"id": 501, "body": "Ordinal", "created_at": "2027-01-02T10:05:00Z",
+                 "user": {"id": rc.spec_agent.OWNER_ID, "login": "saksonovdev", "type": "User"}}
+        self.assertIsNone(rc.spec_agent.accept_answer(7, "d" * 64, wrong,
+                                                      now=400, root=self.root))
+        self.view["comments"] = [wrong]
+        self.assertIsNone(rc.restore(self.api, "primary", {}, BASE, self.oc))
+        # Действующий ответ возвращает исходную попытку один раз, не создавая вторую.
+        accepted = dict(wrong, id=502, body="Ordinal затем номер; P2 по умолчанию")
+        rc.spec_agent.accept_answer(7, version, accepted, now=400, root=self.root)
+        self.assertEqual(rc.restore(self.api, "primary", {}, BASE, self.oc), "restored")
+        self.assertEqual(rc.flow.current_attempt(11, 7), ATTEMPT)
+        self.assertRaises(rc.Failure, rc.restore, self.api, "primary", {}, BASE, self.oc)
+        texts = []
+        base_oc = self.oc
+
+        def capture_oc(method, path, body=None):
+            if method == "post":
+                texts.append(body["text"])
+            return base_oc(method, path, body)
+
+        self.oc = capture_oc
+        self.assertEqual(self.pause_tick(), "assign")
+        self.assertIn("Ответ владельца по вопросу SpecAgent", texts[0])
+        self.assertEqual(self.pause_tick(), "reconcile:assign")
+        self.assertEqual(self.prompts, ["/api/session/ses_test/prompt"])
+
     def test_no_suspend_with_live_worker_unknown_delivery_or_effect(self):
         self.paused_worker()
         self.active["ses_test"] = {}
@@ -298,7 +377,7 @@ class Reconciliation(unittest.TestCase):
         self.replace(workspace, "binding").return_value = ({}, None)
         notify = self.replace(workspace, "notify")
         self.replace(workspace, "oc").side_effect = AssertionError("Закрытая задача не возобновляется")
-        self.assertEqual(workspace.tick(self.api, dict(enabled=True, last_main=BASE), BASE), "scheduled")
+        self.assertEqual(workspace.tick(self.api, dict(enabled=True, last_main=BASE), BASE), "spec-requested")
         notify.assert_called_once()
         self.assertEqual(self.store.snapshot()[0], saved)
 
