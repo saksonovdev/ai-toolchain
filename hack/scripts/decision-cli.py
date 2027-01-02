@@ -1,4 +1,4 @@
-"""Локальные команды обращения к SchedulerAgent и решений без ключей GitHub."""
+"""Локальные команды обращения к ScheduleAgent и решений без ключей GitHub."""
 
 import json
 from pathlib import Path

@@ -347,7 +347,7 @@ task gh:pr:request-review. Перед каждым назначением про
            if key in os.environ}
     print(f"Worker → DevAgent: задача #{state['issue']}.", file=sys.stderr)
     result = subprocess.run(
-        ["opencode", "run", "--title", f"DevAgent · queue #{state['issue']} {state['attempt']}", autodev_prompt() + prompt],
+        ["opencode", "run", "--title", f"DevAgent · #{state['issue']} {state['attempt']}", autodev_prompt() + prompt],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         env=env, start_new_session=True, check=False,
     )

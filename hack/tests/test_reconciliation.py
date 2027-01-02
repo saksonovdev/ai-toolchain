@@ -118,6 +118,36 @@ class Reconciliation(unittest.TestCase):
                 self.assertRaises(rc.Failure, rc.admitted, view, ops.state)
             self.assertRaises(rc.Failure, rc.admitted, dict(self.view, issue=dict(ISSUE, body="Другое")), ops.state)
 
+    def test_worker_session_accepts_new_and_previous_titles(self):
+        from urllib.parse import unquote
+        suffix = "#7 " + ATTEMPT["attempt"]
+        for title in (f"DevAgent · {suffix}", f"DevAgent · queue {suffix}", f"queue {suffix}"):
+            with self.subTest(title=title):
+                session = dict(id="ses_test", title=title, time={},
+                               location=dict(directory=str(self.target)))
+                paths = []
+
+                def oc(method, path, body=None):
+                    self.assertEqual(method, "get")
+                    paths.append(path)
+                    if path.endswith("/active"):
+                        return {}
+                    self.assertEqual(unquote(path.split("search=", 1)[1]), suffix)
+                    return [session]
+
+                self.assertEqual(rc.worker_session(ATTEMPT, oc), ("ses_test", False))
+                self.assertTrue(any("search=" in path for path in paths))
+        old = dict(id="ses_old", title=f"DevAgent · queue {suffix}", time={},
+                   location=dict(directory=str(self.target)))
+        new = dict(id="ses_new", title=f"DevAgent · {suffix}", time={},
+                   location=dict(directory=str(self.target)))
+
+        def conflict(method, path, body=None):
+            return [old, new] if "search=" in path else {}
+
+        with self.assertRaises(rc.Failure):
+            rc.worker_session(ATTEMPT, conflict)
+
     def paused_worker(self):
         self.view["admission"].update(paused=True, fresh=[], pause_at="2026-01-01T10:00:00Z")
         self.view["issue"].update(issue_dependencies_summary={"blocked_by": 0})
@@ -614,7 +644,7 @@ class Reconciliation(unittest.TestCase):
         self.replace(self.api, "pages").return_value = []
         self.git.side_effect = lambda *a: BASE if a == ("rev-parse", "HEAD") else self.local(*a)
         calls = []
-        session = dict(id="ses_test", title="queue #7 " + ATTEMPT["attempt"], time={},
+        session = dict(id="ses_test", title="DevAgent · #7 " + ATTEMPT["attempt"], time={},
                        location=dict(directory=str(self.target)))
         active = {"ses_test": {"type": "running"}}
 

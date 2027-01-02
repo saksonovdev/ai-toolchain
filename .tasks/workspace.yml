@@ -67,7 +67,7 @@ tasks:
       - sh hack/scripts/python-cli.sh workspace.py maintenance
 
   issue:run:
-    desc: Выполнить один цикл разрешённой очереди из сессии SchedulerAgent
+    desc: Выполнить один цикл разрешённой очереди из сессии ScheduleAgent
     env:
       WORKSPACE_LANE: '{{.LANE | default "primary"}}'
       RETRY: '{{.RETRY | default ""}}'

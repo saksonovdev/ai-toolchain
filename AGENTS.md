@@ -159,7 +159,7 @@ PlanAgent только показывает прошедшие проверку 
 
 - Для [нового Mac](docs/WORKSPACE.md) используйте `task workspace:environment:bootstrap`.
   Следуйте [соглашению об именах](docs/agents/README.md#кто-управляет-очередью).
-  Scheduler выбирает шаг. Только SchedulerAgent соответствующего маршрута
+  Scheduler выбирает шаг. Только ScheduleAgent соответствующего маршрута
   вызывает `task workspace:issue:run`.
   В режиме `workspace:*` основной клон остаётся на чистой `main`. Не меняйте
   в нём файлы и не переключайте ветки.

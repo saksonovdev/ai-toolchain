@@ -10,10 +10,16 @@ AutoDev MUST различать Timer, Scheduler, Reconciliation Loop и Worker
 #### Scenario: Передача шага
 
 - **WHEN** диспетчер выбирает запуск
-- **THEN** диагностика различает такт, решение, передачу SchedulerAgent
+- **THEN** диагностика различает такт, решение, передачу ScheduleAgent
   с маршрутом и результат агента
 - **AND** действуют имена PlanAgent, ReleaseAgent, DevAgent и ReviewAgent,
   а SpecAgent зарезервирован до подключения
+- **AND** программный компонент сохраняет имя Scheduler
+
+#### Scenario: Сокращённый заголовок DevAgent
+
+- **WHEN** Worker запускает поручение задачи
+- **THEN** заголовок сессии содержит `DevAgent · #<номер> <ID попытки>` без `queue`
 
 ### Requirement: Совместимость сессий
 
@@ -23,8 +29,15 @@ AutoDev MUST различать Timer, Scheduler, Reconciliation Loop и Worker
 
 - **WHEN** при активной выдаче переименована лишь часть сессий
 - **THEN** повтор сопоставляет Scheduler и MaintenanceScheduler с разными
-  маршрутами SchedulerAgent, CodeReviewAgent с ReviewAgent и сохраняет
+  маршрутами ScheduleAgent, CodeReviewAgent с ReviewAgent и сохраняет
   исходную попытку без повторной выдачи
+
+#### Scenario: Прежние имена при поиске и миграции
+
+- **WHEN** сессия имеет заголовок `SchedulerAgent · основная очередь`,
+  `SchedulerAgent · обслуживание` или прежний формат DevAgent с `queue`
+- **THEN** настройка и восстановление находят её и подтверждают привязку
+- **AND** миграция обновляет только заголовок по ID и сохраняет историю
 
 #### Scenario: Неоднозначная привязка
 

@@ -275,7 +275,7 @@ class DispatchTests(unittest.TestCase):
         def worker(args, **options):
             state = self.invoke(STATUS)
             self.assertEqual(state["status"], "pending")
-            self.assertEqual(args[:4], ["opencode", "run", "--title", f"DevAgent · queue #7 {state['attempt']}"])
+            self.assertEqual(args[:4], ["opencode", "run", "--title", f"DevAgent · #7 {state['attempt']}"])
             self.assertEqual(len(args), 5)
             for field in ("issue", "snapshot", "repo_id", "base_sha"):
                 self.assertIn(f"{field}={state[field]}", args[-1])

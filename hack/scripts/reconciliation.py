@@ -632,9 +632,10 @@ def choose(api, ops, view, base, journal):
 def worker_session(attempt, oc, *, check_tree=False):
     from urllib.parse import quote
 
-    title = f"queue #{attempt['issue']} {attempt['attempt']}"
-    sessions = [s for s in oc("get", "/api/session?search=" + quote(title))
-                if s["title"] in (title, "DevAgent · " + title)]
+    suffix = f"#{attempt['issue']} {attempt['attempt']}"
+    titles = (f"DevAgent · {suffix}", f"DevAgent · queue {suffix}", f"queue {suffix}")
+    sessions = [s for s in oc("get", "/api/session?search=" + quote(suffix))
+                if s["title"] in titles]
     require(len(sessions) == 1 and not sessions[0]["time"].get("archived")
             and sessions[0]["location"]["directory"] == str(TREES / f"ai-{attempt['issue']}"), STALE)
     session = sessions[0]["id"]

@@ -1,4 +1,4 @@
-"""Канал обращений к SchedulerAgent: маршрут, роль, доставка и сверка."""
+"""Канал обращений к ScheduleAgent: маршрут, роль, доставка и сверка."""
 
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -85,10 +85,10 @@ class DecisionChannel(unittest.TestCase):
         (self.root / ".gitignore").write_text("/.local/\n")
         self.sessions = {
             "ses_sched": dict(id="ses_sched",
-                              title="ai-toolchain · SchedulerAgent · основная очередь",
+                              title="ai-toolchain · ScheduleAgent · основная очередь",
                               location=dict(directory=str(self.root)), time={}),
             "ses_maint": dict(id="ses_maint",
-                              title="ai-toolchain · SchedulerAgent · обслуживание",
+                              title="ai-toolchain · ScheduleAgent · обслуживание",
                               location=dict(directory=str(self.root)), time={}),
             "ses_plan": dict(id="ses_plan", title="ai-toolchain · PlanAgent",
                              location=dict(directory=str(self.root)), time={}),
@@ -96,7 +96,7 @@ class DecisionChannel(unittest.TestCase):
                                 location=dict(directory=str(self.root)), time={}),
             "ses_spec": dict(id="ses_spec", title="ai-toolchain · SpecAgent",
                              location=dict(directory=str(self.root)), time={}),
-            "ses_dev": dict(id="ses_dev", title=f"DevAgent · queue #7 {ATT}",
+            "ses_dev": dict(id="ses_dev", title=f"DevAgent · #7 {ATT}",
                             location=dict(directory=str(self.target)), time={}),
             "ses_review": dict(id="ses_review", title="ReviewAgent",
                                location=dict(directory=str(self.target)), time={}),
@@ -492,7 +492,7 @@ class DecisionChannel(unittest.TestCase):
         (target / ".git").touch()
         self.write("github-operations", dict(state, goal="e" * 64, generation="9" * 32,
                                               intent=None, done=[]), where=target)
-        dev2 = dict(id="ses_dev2", title=f"DevAgent · queue #8 {attempt}",
+        dev2 = dict(id="ses_dev2", title=f"DevAgent · #8 {attempt}",
                     location=dict(directory=str(target)), time={})
         self.oc.sessions["ses_dev2"] = dev2
         self.oc.messages["ses_dev2"] = []
@@ -516,6 +516,29 @@ class DecisionChannel(unittest.TestCase):
         self.assertEqual(self.decide(out["request"], decision, route="maintenance",
                                      session="ses_maint")["state"], "decided")
         self.assertEqual(self.oc.posts[-1][0], "/api/session/ses_dev2/prompt")
+
+    def test_previous_display_and_dev_titles_remain_bound(self):
+        state = self.read("workspace")
+        for scheduler_title, maintenance_title in (
+                ("ai-toolchain · SchedulerAgent · основная очередь",
+                 "ai-toolchain · SchedulerAgent · обслуживание"),
+                ("ai-toolchain · Scheduler", "ai-toolchain · MaintenanceScheduler")):
+            with self.subTest(scheduler=scheduler_title):
+                self.oc.sessions["ses_sched"]["title"] = scheduler_title
+                self.oc.sessions["ses_maint"]["title"] = maintenance_title
+                self.assertEqual(decisions._scheduler_session(
+                    state, "primary", self.root, self.oc), "ses_sched")
+                self.assertEqual(decisions._scheduler_session(
+                    state, "maintenance", self.root, self.oc), "ses_maint")
+                for dev_title in (f"DevAgent · queue #7 {ATT}", f"queue #7 {ATT}"):
+                    self.oc.sessions["ses_dev"]["title"] = dev_title
+                    context = self.context()
+                    self.assertEqual(context["scheduler"], "ses_sched")
+                self.oc.sessions["ses_dev"]["title"] = f"DevAgent · #7 {ATT}"
+        # Смена заголовка на чужой отклоняется для обоих маршрутов.
+        self.oc.sessions["ses_maint"]["title"] = self.oc.sessions["ses_sched"]["title"]
+        with self.assertRaises(Failure):
+            decisions._scheduler_session(state, "maintenance", self.root, self.oc)
 
     def test_corrupt_journal_rejected(self):
         self.make_request()
