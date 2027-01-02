@@ -224,7 +224,8 @@ class SchedulerBudget(unittest.TestCase):
     def test_cycle(self):
         self.react(issues.OWNER)
         server = self.server
-        with patch.object(workspace, "notify") as notify:
+        with patch.object(workspace, "notify") as notify, \
+                patch.object(workspace, "spec_gate", return_value="ready"):
             self.assertEqual(workspace.tick(self.api, self.state, self.base), "scheduled")
             notify.assert_called_once()
         server.stage = "dispatch"

@@ -236,6 +236,7 @@ subprocess.run = fake_run
             saved.update(self.state)
 
         with patch.object(ws, "notify") as notify, \
+                patch.object(ws, "spec_gate", return_value="ready"), \
                 patch.object(ws.flow.gh_issues, "inspect_issue", side_effect=TimeoutError) as inspect:
             with self.assertRaises(TimeoutError):
                 ws.tick(api, self.state, "abc", save)
@@ -268,9 +269,10 @@ subprocess.run = fake_run
             ws.sessions(self.state, Mock())
             ws.timer(self.state, create=True)
         self.assertEqual(len(self.entries), 1)
-        self.assertEqual(len(self.roles), 3)
+        self.assertEqual(len(self.roles), 4)
         self.assertEqual([s["title"].split(" · ", 1)[1] for s in self.roles.values()],
-                         ["SchedulerAgent · основная очередь", "PlanAgent", "ReleaseAgent"])
+                         ["SchedulerAgent · основная очередь", "PlanAgent", "ReleaseAgent",
+                          "SpecAgent"])
         self.assertFalse(self.state["enabled"])
         self.entries.append(self.entries[0])
         with self.assertRaises(ws.Failure):
@@ -301,7 +303,8 @@ subprocess.run = fake_run
             ws.sessions(self.state, save)
         self.assertEqual(before, (self.state, self.entries))
         save.assert_not_called()
-        self.assertEqual(sum(m == "patch" for m, _ in self.calls), 3)
+        self.assertEqual(sum(m == "patch" for m, _ in self.calls),
+                         sum(role != name for role, name in ws.DISPLAY.items()))
         for role, name in ws.DISPLAY.items():
             item = self.roles[self.state[role]]
             self.assertEqual(item["title"], "ai-toolchain · " + name)
@@ -384,7 +387,8 @@ subprocess.run = fake_run
         self.assertEqual(ws.tick(api, self.state, "abc"), "pending")
         select.assert_not_called()
         pending.return_value = None
-        self.assertEqual(ws.tick(api, self.state, "abc"), "scheduled")
+        with patch.object(ws, "spec_gate", return_value="ready"):
+            self.assertEqual(ws.tick(api, self.state, "abc"), "scheduled")
         self.assertEqual(len([p for m, p in self.calls if p.endswith("/prompt")]), 3)
         queue.return_value = []
         self.assertEqual(ws.tick(api, self.state, "abc"), "empty")
@@ -423,15 +427,19 @@ subprocess.run = fake_run
         store, client = self.dual_workspace()
         with patch.object(ws, "confirm"):
             ws.configure("maintenance", client, "abc")
-        issue = dict(id=88, labels=[dict(name="agent:maintenance")])
+        issue = dict(id=88, number=8, title="Проверка", body="Цель",
+                     labels=[dict(name="agent:maintenance")])
         selected = dict(issue=8, snapshot="b" * 64)
         with ExitStack() as stack:
-            def select(*args):
+            def select(*args, **kwargs):
                 stack.enter_context(store.locked())
                 return selected, 88
 
             with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
                     patch.object(ws.flow, "clean_main", return_value="abc"), \
+                    patch.object(ws, "spec_gate", return_value="ready"), \
+                    patch.object(ws, "spec_version", return_value="a" * 64), \
+                    patch.object(ws.spec_agent, "status", return_value="ready"), \
                     patch.object(ws.flow, "select", side_effect=select), \
                     patch.object(ws.flow.gh_issues, "run", return_value=dict(selected, issue=issue)), \
                     patch.object(ws, "launch") as launch:
@@ -483,6 +491,7 @@ subprocess.run = fake_run
         with patch.object(ws, "api", return_value=client), patch.object(ws, "verify", return_value="abc"), \
                 patch.object(ws.flow.gh_issues, "run", return_value=[{}]), \
                 patch.object(ws.flow, "select", return_value=({"issue": 8}, 88)), \
+                patch.object(ws, "spec_gate", return_value="ready"), \
                 patch.object(ws, "notify") as notify, self.assertRaisesRegex(ws.Failure, "primary:"):
             ws.tick_queues({}, {}, "abc")
         notify.assert_called_once()

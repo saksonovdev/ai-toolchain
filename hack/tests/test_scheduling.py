@@ -210,8 +210,9 @@ class WakeTimerTest(unittest.TestCase):
         for p in (patch.object(ws, "ROOT", self.root), patch.object(ws, "oc", side_effect=self.oc)):
             p.start()
             self.addCleanup(p.stop)
-        self.state = {"Scheduler": "ses_sched", "enabled": True, "root": str(self.root),
-                      "repo_id": sc.REPO_ID, "status": "active", "timer": "aut_1"}
+        self.state = {"Scheduler": "ses_sched", "SpecAgent": "ses_spec", "enabled": True,
+                      "root": str(self.root), "repo_id": sc.REPO_ID, "status": "active",
+                      "timer": "aut_1"}
         self.entries.append({
             "id": "aut_1", "name": ws.NAME, "sessionID": "ses_sched",
             "directory": str(self.root), "trigger": dict(ws.TRIGGER),
@@ -343,7 +344,7 @@ class WakeTimerTest(unittest.TestCase):
     def test_configure_tick_schedules_wake_and_reports_fields(self):
         write_manifest(self.root, "workspace", {
             "root": str(self.root), "repo_id": sc.REPO_ID, "enabled": True,
-            "timer": "aut_1", "Scheduler": "ses_sched",
+            "timer": "aut_1", "Scheduler": "ses_sched", "SpecAgent": "ses_spec",
         })
         previous = Path.cwd()
         os.chdir(self.root)
@@ -388,6 +389,8 @@ class WakeTimerTest(unittest.TestCase):
                 patch.object(ws.flow, "handle", side_effect=handle), \
                 patch.object(ws.flow.gh_issues, "run", return_value=view), \
                 patch.object(ws.flow, "route", return_value="primary"), \
+                patch.object(ws, "spec_version", return_value="a" * 64), \
+                patch.object(ws.spec_agent, "status", return_value="ready"), \
                 patch.object(ws.scheduling, "emit_safe") as emit, \
                 patch.dict(os.environ, {}, clear=False):
             os.environ.pop("RETRY", None)

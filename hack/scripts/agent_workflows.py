@@ -10,6 +10,7 @@ import sys
 import gh_issues
 import gh_pr
 import gh_runtime
+import spec_agent
 from gh_issues import number, require
 from local_config import Failure, Store, git, storage_errors
 
@@ -98,12 +99,24 @@ def read_state(store, repo_id, *, suspended=None):
     require(isinstance(rows, list))
     seen = set()
     for row in rows:
-        require(set(row) == {"attempt", "pause_at", "session", "pr", "generation"})
+        base = {"attempt", "pause_at", "session", "pr", "generation"}
+        require(set(row) in (base, base | {"waiting"}))
+        waiting = row.get("waiting")
+        if waiting is None:
+            require(gh_issues.timestamp(row["pause_at"]))
+        else:
+            require(row["pause_at"] is None and isinstance(waiting, dict)
+                    and set(waiting) == {"reason", "question_id", "question_version"}
+                    and waiting["reason"] == "waiting-owner"
+                    and isinstance(waiting["question_id"], str)
+                    and hex_id(waiting["question_id"], 32)
+                    and isinstance(waiting["question_version"], str)
+                    and hex_id(waiting["question_version"], 64))
         attempt = row["attempt"]
         validate_attempt(store, repo_id, attempt)
         require("issue_id" in attempt and "retry" not in attempt and attempt["issue"] not in seen
                 and re.fullmatch(r"ses_[A-Za-z0-9]+", row["session"])
-                and hex_id(row["generation"], 32) and gh_issues.timestamp(row["pause_at"])
+                and hex_id(row["generation"], 32)
                 and (row["pr"] is None or number(row["pr"])))
         seen.add(attempt["issue"])
     if suspended is not None:
@@ -220,14 +233,16 @@ def may_have_approval(issue):
     return gh_issues.READY in labels or type(rockets) is not int or rockets != 0
 
 
-def select(api, lane=PRIMARY, *, queue=None):
+def select(api, lane=PRIMARY, *, queue=None, held_extra=(), capture=None, root=None):
     if queue is None:
         queue = gh_issues.run(api, "queue", {})
     peer, held = reservations(api.repo_id, lane)
+    extra = set(held_extra)
+    blocked = held | extra
     candidates = {}
     for row in queue:
         if (route(row) == lane and (not peer or row["number"] != peer["issue"])
-                and row["number"] not in held):
+                and row["number"] not in blocked):
             n = number(row["number"])
             require(n not in candidates)
             candidates[n] = may_have_approval(row)
@@ -240,7 +255,7 @@ def select(api, lane=PRIMARY, *, queue=None):
     for n in numbers:
         view = gh_issues.run(api, "issue", {"issue": n})
         admission = view["admission"]
-        if (route(view["issue"]) != lane or held and not independent(view["issue"])
+        if (route(view["issue"]) != lane or blocked and not independent(view["issue"])
                 or admission["paused"] or not admission["fresh"]
                 or admission.get("pause_at") and not admission["fresh_resume"] or view["linked"]):
             continue
@@ -252,6 +267,8 @@ def select(api, lane=PRIMARY, *, queue=None):
             if not backlog_selection.ready(api, cards, n):
                 continue
             require(backlog_selection.tip(api) == plan, "План изменился. Повторите выбор.")
+        if capture is not None:
+            capture["view"] = view
         return {"issue": n, "snapshot": view["snapshot"]}, uid
     return None, None
 
@@ -368,7 +385,7 @@ def completed(api, state, issue_id, *, merge_commit=None):
 
 
 def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm_result=None,
-           lane=PRIMARY, preflight=None):
+           lane=PRIMARY, preflight=None, root=None):
     if command == "verify-checkouts":
         return verify_checkouts(api)
     # Сохраняем путь журнала, чтобы обновление не сняло прежнюю блокировку.
@@ -395,7 +412,9 @@ def handle(api, command, data, *, launch=None, refresh=None, retry=None, confirm
             require(not pending, PENDING)
             if command == "implement-issue":
                 base = clean_main(api)
-            selected, issue_id = select(api, lane)
+            selected, issue_id = select(
+                api, lane, held_extra=spec_agent.waiting_issues(
+                    root=root if root is not None else Path.cwd()), root=root)
         if not selected:
             return {**idle, "status": "empty"}
         if command == "select-issue":

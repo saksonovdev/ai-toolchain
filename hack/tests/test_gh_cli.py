@@ -587,7 +587,7 @@ class WorkflowTests(unittest.TestCase):
                          "gh_runtime.py", "gh_api.py", "gh_approvers.py", "gh_budget.py",
                          "gh_budget_core.py", "gh_audit.py", "gh_issues.py", "gh_pr.py",
                          "gh_history.py", "local_config.py", "http_transport.py",
-                         "scheduling.py"):
+                         "scheduling.py", "spec_agent.py"):
                 (scripts / name).write_bytes((source / name).read_bytes())
 
             def invoke(command, *args):
