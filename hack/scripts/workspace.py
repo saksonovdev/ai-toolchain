@@ -121,17 +121,17 @@ def api(cfg, record, *, require_audit=False, required=None):
             raise
     require(binding() == (cfg, record))
     if require_audit:
-        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        confirmation = gh_audit.require_confirmation(cfg, record)
         gh_audit.require_role_facts(confirmation, "develop", facts)
     else:
         try:
-            confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+            confirmation = gh_audit.require_confirmation(cfg, record)
             gh_audit.require_role_facts(confirmation, "develop", facts)
         except Failure:
             pass
 
     def write_guard():
-        confirmation = gh_audit.require_confirmation(cfg, record, now=int(time.time()))
+        confirmation = gh_audit.require_confirmation(cfg, record)
         gh_audit.require_role_facts(confirmation, "develop", facts)
 
     budget_base = (f"installation:{facts['installation_id']}"
