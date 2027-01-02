@@ -32,6 +32,7 @@ import gh_approvers
 import gh_audit
 import gh_budget
 import gh_budget_core
+import scheduling
 
 
 ACCOUNT = b"github-app-private-key"
@@ -1342,6 +1343,10 @@ def execute(cfg, record, run, command, data, *, local, workflows=False):
         raise
     if token and token in output:
         raise Failure("Небезопасный ответ. Проверьте команду GitHub.")
+    signal = scheduling.signal_command(command, data)
+    if signal is not None:
+        kind, fields = signal
+        scheduling.emit_safe(kind, **fields)
     print(output)
 
 

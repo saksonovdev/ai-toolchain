@@ -4,7 +4,7 @@ import sys
 import time
 
 from agent_workflows import save
-from gh_api import TemporaryFailure
+from gh_api import RateLimited, TemporaryFailure
 from gh_issues import require
 from local_config import Store
 
@@ -28,7 +28,12 @@ def check(name, read):
         except TemporaryFailure as exc:
             errors = state["errors"] + 1
             delay = (900, 1800, 3600)[min(errors, 3) - 1]
-            until = max(int(time.time()) + delay, exc.until)
+            now = int(time.time())
+            if isinstance(exc, RateLimited) and exc.until > now:
+                # Подтверждённый лимит GitHub: не откладываем сверку на 15 минут.
+                until = exc.until
+            else:
+                until = max(now + delay, exc.until)
             save(store, lock, previous, {"errors": errors, "until": until})
             if errors == 3:
                 print(f"{name}: сервис недоступен после трёх ошибок.", file=sys.stderr)
