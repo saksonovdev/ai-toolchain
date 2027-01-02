@@ -15,6 +15,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hack/scripts"))
 import agent_workflows as flow
+import decisions
 import diagnostics
 import gh_audit
 import gh_budget
@@ -847,6 +848,7 @@ def automation_status(store, sha=None):
                 **spec_agent.report(root=Path.cwd()),
                 "waiting": spec_agent.public_waiting(root=Path.cwd()),
             }
+            details["decisions"] = decisions.report(root=Path.cwd())
             return {**public, **details, **schedule_fields(schedule), "schedule": schedule,
                     "status": item["status"], "attempt": attempt or "idle"}
     raise Failure("Состояние workspace менялось во время проверки. Повторите чтение статуса.")
@@ -1108,6 +1110,7 @@ def configure(command, client, sha, lane=flow.PRIMARY):
             return {"status": result, "step": result, "sha": sha, **observed,
                     "spec_agent": {**spec_agent.report(root=Path.cwd()),
                                    "waiting": spec_agent.public_waiting(root=Path.cwd())},
+                    "decisions": decisions.report(root=Path.cwd()),
                     **schedule_fields(schedule)}
         if command in ("start", "monitor"):
             save()

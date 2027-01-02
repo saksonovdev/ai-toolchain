@@ -4,7 +4,7 @@ set -eu
 dir=$(dirname "$0")
 venv=$dir/.venv
 case "${1-}" in
-gh-cli.py | tg-cli.py | agent-cli.py | spec-agent-cli.py | workspace.py) script=$dir/$1 ;;
+gh-cli.py | tg-cli.py | agent-cli.py | spec-agent-cli.py | decision-cli.py | workspace.py) script=$dir/$1 ;;
 *) exit 2 ;;
 esac
 shift
