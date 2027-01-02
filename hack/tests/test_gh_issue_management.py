@@ -24,7 +24,22 @@ class API(Fixture):
         self.writes.append((method, path, payload, expected))
         if not self.ignore:
             if method == "PATCH" and path == ISSUE:
-                self.issue.update(payload)
+                for key, value in payload.items():
+                    if key == "labels":
+                        self.issue["labels"] = [{"name": name} for name in value]
+                    elif key == "milestone":
+                        if value is None:
+                            self.issue["milestone"] = None
+                        else:
+                            found = [item for item in self.resources[ROOT + "/milestones?state=open"]
+                                     if item["number"] == value]
+                            if not found:
+                                raise AssertionError(value)
+                            self.issue["milestone"] = {
+                                "number": found[0]["number"], "title": found[0]["title"],
+                            }
+                    else:
+                        self.issue[key] = value
             elif method == "POST" and path == ISSUE + "/comments" and expected == 201:
                 self.resources[path].append(dict(payload, id=99, user=BOT))
                 self.issue["comments"] += 1
@@ -145,4 +160,188 @@ class ManagementTests(unittest.TestCase):
             states[index] = {"issue": 7}
             with patch.object(management.flow, "read_state", side_effect=[(s, None) for s in states]):
                 self.assertRaises(Failure, self.manage, self.data("edit", title="Замена цели"))
+        self.assertFalse(self.api.writes)
+
+    def classification(self, **extra):
+        return self.manage(dict(issue=7, operation="plan-classification", **extra))
+
+    def test_catalog_matches_owner_plan(self):
+        self.assertIn("agent:maintenance", management.CATALOG)
+        self.assertIn("bug", management.LABELS)
+        self.assertTrue(set(management.STATUS_LABELS) <= management.CATALOG)
+        self.assertTrue(set(management.STATUS_LABELS).isdisjoint(management.LABELS))
+        self.assertEqual(tuple(management.RELEASE_STAGES), ("v0.1.0", "v0.2.0"))
+        for group, members in management.GROUPS.items():
+            self.assertTrue(members, group)
+            self.assertTrue(set(members) <= management.MANAGED_LABELS)
+        self.assertEqual(set(management.COLORS), set(management.CATALOG) - {
+            "bug", "documentation", "enhancement", "agent:maintenance",
+        })
+        self.assertEqual(management.COLORS["area:github"], "0969DA")
+        self.assertEqual(management.COLORS["priority:P0"], "B60205")
+
+    def test_plan_is_read_only_and_shows_changes(self):
+        self.api.label(gh.READY, 1)
+        self.api.label("area:handbook", 2)
+        before = gh.run(self.api, "issue", {"issue": 7, "allow_closed": True})
+        plan = self.classification(labels=["bug", "area:github", "priority:P2"], milestone="v0.1.0")
+        self.assertFalse(self.api.writes)
+        self.assertFalse((Path(".local/config/github-issue-10-7")).exists())
+        self.assertEqual(plan["issue"], 7)
+        self.assertEqual(plan["status"], "planned")
+        self.assertEqual(plan["snapshot"], before["snapshot"])
+        self.assertEqual(plan["labels"]["add"], ["area:github", "bug", "priority:P2"])
+        self.assertEqual(plan["labels"]["remove"], ["area:handbook"])
+        self.assertEqual(plan["milestone"], {
+            "current": None, "desired": "v0.1.0", "number": 1, "changed": True,
+        })
+        self.assertEqual(plan["preserved"], ["agent:ready"])
+        self.assertTrue(plan["no_changes"] is False)
+        self.assertFalse(plan["paused"])
+        self.assertFalse(plan["active"])
+
+    def test_apply_classification_preserves_foreign_labels_and_is_idempotent(self):
+        self.api.label(gh.READY, 1)
+        self.api.label("status:blocked", 2)
+        self.api.label("foreign-label", 3)
+        self.api.label("area:handbook", 4)
+        before = gh.run(self.api, "issue", {"issue": 7, "allow_closed": True})
+        data = self.data("classify", labels=["bug", "area:github", "priority:P2"], milestone="v0.1.0")
+        result = self.manage(data)
+        self.assertEqual(result["status"], "observed")
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["labels"], {"add": ["area:github", "bug", "priority:P2"],
+                                            "remove": ["area:handbook"]})
+        self.assertEqual(result["milestone"], {"current": None, "desired": "v0.1.0"})
+        self.assertEqual(len(self.api.writes), 1)
+        method, path, payload, expected = self.api.writes[0]
+        self.assertEqual((method, path, expected), ("PATCH", ISSUE, 200))
+        self.assertEqual(payload["milestone"], 1)
+        self.assertEqual(set(payload["labels"]), {
+            "agent:ready", "status:blocked", "foreign-label",
+            "bug", "area:github", "priority:P2",
+        })
+        after = gh.run(self.api, "issue", {"issue": 7, "allow_closed": True})
+        self.assertEqual(after["admission"], before["admission"])
+        self.assertEqual(after["issue"].get("assignees"), before["issue"].get("assignees"))
+        self.assertEqual(management.flow.route(after["issue"]),
+                         management.flow.route(before["issue"]))
+        self.assertEqual(management.flow.may_have_approval(after["issue"]),
+                         management.flow.may_have_approval(before["issue"]))
+        self.assertEqual([l["name"] for l in after["issue"]["labels"]].count("bug"), 1)
+        repeat = self.manage(self.data("classify", labels=["bug", "area:github", "priority:P2"],
+                                       milestone="v0.1.0"))
+        self.assertEqual(repeat["status"], "observed")
+        self.assertFalse(repeat["changed"])
+        self.assertEqual(len(self.api.writes), 1)
+        plan = self.classification(labels=["bug", "area:github", "priority:P2"], milestone="v0.1.0")
+        self.assertTrue(plan["no_changes"])
+        self.assertEqual(plan["blockers"], [])
+        self.assertEqual(plan["preserved"], ["agent:ready", "foreign-label", "status:blocked"])
+
+    def test_plan_and_apply_reject_conflicts_unknown_and_forbidden_labels(self):
+        cases = (
+            (dict(labels=["status:blocked"]), "unknown-label"),
+            (dict(labels=["agent:maintenance"]), "unknown-label"),
+            (dict(labels=["bug", "enhancement"]), "label-conflict"),
+            (dict(labels=["bug", "bug"]), "duplicate-labels"),
+            (dict(labels=["bug"], milestone="v0.3.0"), "unknown-stage"),
+        )
+        for extra, blocker in cases:
+            with self.subTest(extra=extra):
+                plan = self.classification(**extra)
+                self.assertIn(blocker, plan["blockers"])
+                self.assertFalse(self.api.writes)
+                self.assertRaises(Failure, self.manage,
+                                  self.data("classify", **extra))
+        del self.api.resources[ROOT + "/milestones?state=open"][1]
+        plan = self.classification(labels=["documentation"], milestone="v0.2.0")
+        self.assertIn("unavailable-stage", plan["blockers"])
+        self.assertRaises(Failure, self.manage,
+                          self.data("classify", labels=["documentation"], milestone="v0.2.0"))
+        self.api.label("bug", 1)
+        self.api.label("enhancement", 2)
+        plan = self.classification(labels=["bug"])
+        self.assertEqual(plan["conflicts"]["current"], ["type: bug, enhancement"])
+        self.assertIn("label-conflict", plan["blockers"])
+        self.assertRaises(Failure, self.manage,
+                          self.data("classify", labels=["bug"]))
+        self.assertFalse(self.api.writes)
+
+    def test_pause_and_active_dispatch_block_plan_and_apply(self):
+        self.api.label(gh.PAUSED, 1)
+        plan = self.classification(labels=["bug"], milestone="v0.1.0")
+        self.assertTrue(plan["paused"])
+        self.assertIn("paused", plan["blockers"])
+        self.assertRaises(Failure, self.manage,
+                          self.data("classify", labels=["bug"], milestone="v0.1.0"))
+        self.api.label(gh.PAUSED, 2, remove=True)
+        self.api.rocket(3)
+        for index in (0, 1):
+            states = [None, None]
+            states[index] = {"issue": 7}
+            with patch.object(management.flow, "read_state",
+                              side_effect=[(s, None) for s in states]):
+                plan = self.classification(labels=["bug"], milestone="v0.1.0")
+                self.assertTrue(plan["active"])
+                self.assertIn("active", plan["blockers"])
+            with patch.object(management.flow, "read_state",
+                              side_effect=[(s, None) for s in states]):
+                self.assertRaises(Failure, self.manage,
+                                  self.data("classify", labels=["bug"], milestone="v0.1.0"))
+        self.assertFalse(self.api.writes)
+
+    def test_classification_snapshot_permissions_closed_and_lost_response(self):
+        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        self.api.issue["body"] = "Новое описание"
+        self.assertRaises(Failure, self.manage, data)
+        self.assertFalse(self.api.writes)
+        self.api.issue["body"] = None
+        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        self.api.resources[ROOT + "/collaborators/example/permission"]["permission"] = "read"
+        self.assertRaises(Failure, self.manage, data)
+        self.api.resources[ROOT + "/collaborators/example/permission"]["permission"] = "admin"
+        self.assertFalse(self.api.writes)
+
+        self.api.issue["state"] = "closed"
+        self.api.links.update(totalCount=1, nodes=[
+            {"number": 8, "state": "MERGED", "repository": {"databaseId": 10}},
+        ])
+        plan = self.classification(labels=["bug"], milestone="v0.1.0")
+        self.assertIn("closed", plan["blockers"])
+        self.assertRaises(Failure, self.manage,
+                          self.data("classify", labels=["bug"], milestone="v0.1.0"))
+        self.api.issue["state"] = "open"
+        self.api.links["nodes"] = []
+        self.api.links["totalCount"] = 0
+        self.assertFalse(self.api.writes)
+
+        self.api.lose_response = True
+        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        result = self.manage(data)
+        self.assertEqual(result["status"], "observed")
+        self.assertTrue(result["changed"])
+        self.assertEqual(self.manage(data), result)
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_classification_lost_response_requires_read_only_reconciliation(self):
+        self.api.ignore = self.api.lose_response = True
+        data = self.data("classify", labels=["bug"], milestone="v0.1.0")
+        self.assertRaises(Failure, self.manage, data)
+        self.assertEqual(len(self.api.writes), 1)
+        other = self.data("classify", labels=["documentation"], milestone="v0.1.0")
+        self.assertRaises(Failure, self.manage, other)
+        self.assertEqual(len(self.api.writes), 1)
+        self.api.issue["labels"] = [{"name": "bug"}]
+        self.api.issue["milestone"] = {"number": 1, "title": "v0.1.0"}
+        recovered = self.manage(data)
+        self.assertEqual(recovered["status"], "observed")
+        self.assertTrue(recovered["changed"])
+        self.assertEqual(len(self.api.writes), 1)
+
+    def test_existing_labels_operations_reject_forbidden_catalog_groups(self):
+        for label in ("status:blocked", "status:review", "agent:ready", "agent:paused"):
+            with self.subTest(label=label):
+                self.assertRaises(Failure, self.manage,
+                                  self.data("add-label", label=label))
         self.assertFalse(self.api.writes)
