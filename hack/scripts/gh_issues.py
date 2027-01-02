@@ -1,19 +1,21 @@
 """Допуск к issue. Смысл обсуждения и поручение в чате проверяет агент."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
+from pathlib import Path
 import re
 from urllib.parse import quote
 
 from gh_api import Forbidden, Rejected
-from local_config import Failure, git
+from local_config import Failure, Store, git
 
 
 READY = "agent:ready"
 PAUSED = "agent:paused"
 APPROVE = "approve-development"
 RESUME = "resume-development"
+UNKNOWN = "Результат не подтверждён. Сверьте GitHub и повторите тот же ввод только для чтения."
 LINKS = """
 query($owner:String!, $repo:String!, $number:Int!) {
   repository(owner:$owner, name:$repo) {
@@ -54,7 +56,9 @@ def proposal(data):
     """Собираем только публичные поля. Смысл и самостоятельность PR проверяет агент."""
     error = "Уточните изменение проекта и результат PR. Исключите сведения о рабочем месте."
     fields = {"action", "object", "subject", "problem", "acceptance", "file"}
-    require(isinstance(data, dict) and fields <= data.keys() <= fields | {"source"}, error)
+    allowed = fields | {"source", "labels", "milestone"}
+    require(isinstance(data, dict) and fields | {"labels", "milestone"} <= data.keys()
+            <= allowed, error)
     require(data["action"] in ISSUE_ACTIONS and data["object"] in ISSUE_OBJECTS, error)
     for key in ("subject", "problem", "acceptance"):
         value = data[key]
@@ -68,6 +72,9 @@ def proposal(data):
             and re.search(r"\b(?:возвращает|отклоняет|принимает|показывает|содержит|"
                           r"сохраняет|проходит|завершается|выводит|описывает|объясняет)\b",
                           data["acceptance"], re.I), error)
+    from gh_issue_management import proposal_classification
+
+    classification = proposal_classification(data["labels"], data["milestone"])
     title = f'{data["action"]} {data["object"]} {data["subject"]}'
     require(len(title) <= 150, error)
     path = data["file"]
@@ -77,7 +84,14 @@ def proposal(data):
     require(files.returncode == 0 and path.encode() in files.stdout.split(b"\0"), error)
     body = (f'## Проблема\n\n{data["problem"]}.\n\n## Изменение\n\n{title}.\n\n'
             f'Связанный файл: `{path}`.\n\n## Приёмка\n\n{data["acceptance"]}.')
-    return {"title": title, "body": body}
+    return {"title": title, "body": body, "labels": classification["labels"],
+            "milestone": classification["milestone"],
+            "classification": {
+                "type": classification["type"], "area": classification["area"],
+                "priority": classification["priority"],
+                "milestone": classification["milestone"],
+                "priority_source": classification["priority_source"],
+            }}
 
 
 def number(value):
@@ -414,6 +428,108 @@ def backlog_issues(api, data):
     return result
 
 
+def created_issue(api, payload, classification, response=None):
+    def matches(item):
+        if not isinstance(item, dict) or "pull_request" in item or item.get("state") != "open":
+            return False
+        if item.get("title") != payload["title"] or item.get("body") != payload["body"]:
+            return False
+        bot = api.bots["develop"]
+        if "user" in item and actor(item["user"]) != (bot["id"], bot["login"], "Bot"):
+            return False
+        labels = item.get("labels")
+        if labels is not None:
+            if not isinstance(labels, list) or sorted(
+                    text(label["name"]) for label in labels) != sorted(payload["labels"]):
+                return False
+        milestone = item.get("milestone")
+        if milestone is not None:
+            if not isinstance(milestone, dict) or milestone.get("title") != classification["milestone"]:
+                return False
+        return type(item.get("number")) is int and type(item.get("id")) is int
+
+    if matches(response):
+        return response
+    found = [item for item in api.pages(f"/repos/{api.repo}/issues?state=open") if matches(item)]
+    require(len(found) <= 1, UNKNOWN)
+    return found[0] if found else None
+
+
+def create_issue(api, data):
+    require(data.get("source") == "chat",
+            "Для создания issue нужно поручение владельца в текущем чате.")
+    allowed = {"action", "object", "subject", "problem", "acceptance", "file",
+               "source", "labels", "milestone", "request_id", "cleared"}
+    require(set(data) <= allowed and {"labels", "milestone", "request_id"} <= data.keys(),
+            "Передайте классификацию, request_id и поручение владельца.")
+    require(data.get("cleared", True) is True,
+            "Подтвердите проверку актуальных указаний.")
+    require(isinstance(data["request_id"], str)
+            and re.fullmatch(r"[0-9a-f]{32}", data["request_id"]),
+            "Укажите unique request_id из 32 строчных шестнадцатеричных цифр.")
+    preview = proposal({key: value for key, value in data.items()
+                        if key not in ("request_id", "cleared")})
+    classification = preview.pop("classification")
+    labels = preview.pop("labels")
+    milestone_title = preview.pop("milestone")
+    from gh_issue_management import digest, milestones
+    import agent_workflows as flow
+
+    require(Path(".git").is_dir() and not Path(".git").is_symlink(),
+            "Используйте доверенную основную копию с журналами.")
+    primary, maintenance = flow.dispatch(flow.PRIMARY), flow.dispatch(flow.MAINTENANCE)
+    with primary.locked(), maintenance.locked():
+        flow.check_journals()
+        flow.clean_main(api)
+        available = milestones(api)
+        require(milestone_title in available, "Выберите доступный этап выпуска.")
+        payload = {**preview, "labels": labels, "milestone": available[milestone_title]}
+        store = Store(f"github-issue-{api.repo_id}-create")
+        with store.locked() as lock:
+            history, previous = store.snapshot()
+            if previous is None:
+                history = {}
+            require(isinstance(history, dict) and (history or previous is None), UNKNOWN)
+            key = data["request_id"]
+            row = history.get(key)
+            if key in history:
+                require(row["hash"] == digest(data) and row["bot"] == api.bots["develop"]["id"],
+                        "Запрос изменился. Для сверки передайте исходные поля.")
+                if "result" in row:
+                    return row["result"]
+                found = created_issue(api, payload, classification)
+                require(found is not None, UNKNOWN)
+                result = found
+                saved, previous = store.snapshot()
+                require(saved == history, UNKNOWN)
+                row.update(result=result, finished=datetime.now(timezone.utc).isoformat())
+                flow.save(store, lock, previous, history)
+                return result
+            require(all("result" in old for old in history.values()), UNKNOWN)
+            row = history[key] = {
+                "repo_id": api.repo_id, "bot": api.bots["develop"]["id"],
+                "hash": digest(data), "operation": "create-issue",
+                "started": datetime.now(timezone.utc).isoformat(),
+                "target": {"title": payload["title"], "body": payload["body"],
+                           "labels": payload["labels"], "milestone": classification["milestone"]},
+            }
+            flow.save(store, lock, previous, history)
+            response = None
+            try:
+                response = api.send("POST", f"/repos/{api.repo}/issues", payload, expected=201)
+            except Failure:
+                # После таймаута GitHub мог создать задачу.
+                pass
+            result = created_issue(api, payload, classification, response)
+            if result is None:
+                raise Failure(UNKNOWN)
+            saved, previous = store.snapshot()
+            require(saved == history, UNKNOWN)
+            row.update(result=result, finished=datetime.now(timezone.utc).isoformat())
+            flow.save(store, lock, previous, history)
+            return result
+
+
 def run(api, command, data):
     root = f"/repos/{api.repo}/issues"
     try:
@@ -440,9 +556,7 @@ def run(api, command, data):
                 view["workspace_base"] = protected_main(api)
             return view
         if command == "create-issue":
-            require(data["source"] == "chat", "Для создания issue нужно поручение владельца в текущем чате.")
-            payload = proposal(data)
-            return api.send("POST", root, payload, expected=201)
+            return create_issue(api, data)
         if command in ("pause", "resume"):
             n = number(data["issue"])
             path = f"{root}/{n}/labels"

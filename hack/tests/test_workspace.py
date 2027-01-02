@@ -262,6 +262,12 @@ subprocess.run = fake_run
             self.assertEqual([c.args[1]["issue"] for c in inspect.call_args_list], [1, 1, 2])
             self.assertEqual([c.args[1] for c in notify.call_args_list],
                              ["PlanAgent", "ReleaseAgent", "Scheduler"])
+            plan = notify.call_args_list[0].args[2]
+            for required in ("тип", "область", "приоритет", "этап выпуска",
+                             "обоснование", "источник приоритета",
+                             "принятая опубликованная доска", "GH_BACKGROUND=1",
+                             "gh:issue:preview", "вывод не является допуском"):
+                self.assertIn(required, plan)
 
     def test_incomplete_reactions_require_full_inspection(self):
         for reactions in (None, {}, {"rocket": False}, {"rocket": "0"}, {"rocket": -1}):

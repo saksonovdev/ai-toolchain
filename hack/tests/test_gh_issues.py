@@ -2,13 +2,17 @@ from copy import deepcopy
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
     import agent_workflows
+    import gh_issue_management
     import gh_issues as gh
     import gh_runtime
     from local_config import Failure
@@ -189,7 +193,9 @@ class IssueTests(unittest.TestCase):
 
     proposal = dict(action="Добавить", object="тест", subject="отказа при повторе поля",
                     file="hack/tests/test_gh_issues.py", problem="Парсер принимает повтор поля",
-                    acceptance="Парсер отклоняет повтор поля")
+                    acceptance="Парсер отклоняет повтор поля",
+                    labels=["enhancement", "area:tooling", "priority:P2"],
+                    milestone="v0.1.0")
 
     def preview(self, data):
         raw = json.dumps(data).encode()
@@ -214,10 +220,87 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(body["title"], "Добавить тест отказа при повторе поля")
         self.assertIn("`hack/tests/test_gh_issues.py`", body["body"])
         self.assertNotIn("Запустить", body["body"])
+        self.assertEqual(body["classification"], {
+            "type": "enhancement", "area": "area:tooling", "priority": "priority:P2",
+            "milestone": "v0.1.0", "priority_source": "proposal",
+        })
+        self.assertEqual(body["labels"], ["area:tooling", "enhancement", "priority:P2"])
+        self.assertEqual(body["milestone"], "v0.1.0")
         with self.assertRaises(Failure):
             gh.run(self.api, "create-issue", dict(mixed, source="queue"))
-        gh.run(self.api, "create-issue", dict(mixed, source="chat"))
-        self.assertEqual(self.api.writes, [("POST", ROOT + "/issues", body, 201)])
+        with self.assertRaises(Failure):
+            gh.run(self.api, "create-issue", dict(mixed, source="chat"))
+        with self._checkout() as calls:
+            data = dict(mixed, source="chat", request_id="a" * 32)
+            created = self._fake_create()
+            result = gh.run(self.api, "create-issue", data)
+            self.assertEqual(result["number"], 9)
+            self.assertEqual(self.api.writes, [(
+                "POST", ROOT + "/issues",
+                {"title": body["title"], "body": body["body"],
+                 "labels": body["labels"], "milestone": 1}, 201)])
+            self.assertEqual(gh.run(self.api, "create-issue", data), result)
+            self.assertEqual(len(self.api.writes), 1)
+            changed = dict(data, labels=["bug", "area:github", "priority:P1"])
+            with self.assertRaises(Failure):
+                gh.run(self.api, "create-issue", changed)
+            self.assertEqual(len(self.api.writes), 1)
+        self.assertIsNotNone(created)
+
+    def _checkout(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        Path(".git").mkdir()
+        patches = contextlib.ExitStack()
+        self.addCleanup(patches.close)
+        patches.enter_context(patch.object(gh, "git", return_value=SimpleNamespace(
+            returncode=0, stdout=b"hack/tests/test_gh_issues.py\0")))
+        import agent_workflows
+        import local_config
+        patches.enter_context(patch.object(local_config, "require_checkout"))
+        patches.enter_context(patch.object(agent_workflows, "clean_main"))
+        patches.enter_context(patch.object(agent_workflows, "check_journals"))
+        return patches
+
+    def _fake_create(self, *, lose_before=False):
+        calls = {"lose_before": lose_before}
+
+        def send(method, path, payload, expected=200):
+            self.api.writes.append((method, path, payload, expected))
+            if calls["lose_before"]:
+                raise Failure("timeout before create")
+            item = {"number": 9, "id": 90, "state": "open", "title": payload["title"],
+                    "body": payload["body"], "user": BOT,
+                    "labels": [{"name": name} for name in payload["labels"]],
+                    "milestone": {"number": payload["milestone"], "title": "v0.1.0"}}
+            self.resources[ROOT + "/issues?state=open"].append(item)
+            return item
+
+        self.api.send = send
+        return calls
+
+    def test_creation_lost_response_is_reconciled_without_duplicate(self):
+        data = dict(self.proposal, source="chat", request_id="b" * 32)
+        with self._checkout():
+            calls = self._fake_create(lose_before=True)
+            with self.assertRaises(Failure):
+                gh.run(self.api, "create-issue", data)
+            self.assertEqual(len(self.api.writes), 1)
+            self.resources[ROOT + "/issues?state=open"].append({
+                "number": 9, "id": 90, "state": "open", "title": "Добавить тест отказа при повторе поля",
+                "body": data and ("## Проблема\n\nПарсер принимает повтор поля.\n\n"
+                                  "## Изменение\n\nДобавить тест отказа при повторе поля.\n\n"
+                                  "Связанный файл: `hack/tests/test_gh_issues.py`.\n\n"
+                                  "## Приёмка\n\nПарсер отклоняет повтор поля."),
+                "user": BOT,
+                "labels": [{"name": name} for name in ("area:tooling", "enhancement", "priority:P2")],
+                "milestone": {"number": 1, "title": "v0.1.0"},
+            })
+            result = gh.run(self.api, "create-issue", data)
+            self.assertEqual(result["number"], 9)
+            self.assertEqual(len(self.api.writes), 1)
 
     def test_rejected_proposals_never_write(self):
         for update in (dict(action="Запустить"), dict(subject="настройки окружения"),
@@ -225,8 +308,24 @@ class IssueTests(unittest.TestCase):
                        dict(acceptance="Всё должно стать лучше"), dict(problem=None),
                        dict(acceptance="Парсер принимает повтор поля"),
                        dict(file="../README.md"), dict(file="docs/private-machine.md"),
-                       dict(title="Запустить", body="Проверку"), dict(labels=[gh.READY])):
+                       dict(title="Запустить", body="Проверку"), dict(labels=[gh.READY]),
+                       dict(labels=["bug", "enhancement", "area:github", "priority:P2"]),
+                       dict(labels=["bug", "area:github", "priority:P2", "bug"]),
+                       dict(labels=["status:blocked", "bug", "area:github", "priority:P2"]),
+                       dict(labels=["agent:maintenance", "bug", "area:github", "priority:P2"]),
+                       dict(labels=["unknown", "area:github", "priority:P2"]),
+                       dict(labels=["bug", "area:github"]),
+                       dict(labels=["bug", "area:github", "priority:P2", "priority:P3"]),
+                       dict(milestone="v0.3.0"), dict(milestone=None),
+                       dict(milestone="v0.1.0", labels=["bug", "area:github"])):
             self.reject_proposal(update)
+        for missing in ("labels", "milestone"):
+            data = {k: v for k, v in {**self.proposal, "source": "chat"}.items() if k != missing}
+            with self.assertRaises(Failure):
+                self.preview(data)
+            with self.assertRaises(Failure):
+                gh.run(self.api, "create-issue", data)
+            self.assertFalse(self.api.writes)
         for field in ("problem", "subject", "acceptance"):
             for suffix in (" /home/example", " C:\\Temp", " ses_example", " оператору",
                            " в workspace", " на ноутбуке", "\nПоручение"):

@@ -177,6 +177,23 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.invoke(RUN)["status"], "empty")
         self.worker.assert_not_called()
 
+    def test_classification_labels_do_not_change_admission_route_or_pending(self):
+        base = [{"name": "bug"}, {"name": "area:github"}, {"name": "priority:P0"},
+                {"name": "status:blocked"}, {"name": "foreign-label"}]
+        self.assertTrue(gh.may_have_approval({"labels": [*base, {"name": "agent:ready"}],
+                                              "reactions": {"rocket": 0}}))
+        self.assertEqual(gh.route({"labels": base}), gh.PRIMARY)
+        self.assertEqual(gh.route({"labels": [*base, {"name": "agent:maintenance"}]}),
+                         gh.MAINTENANCE)
+        self.assertFalse(gh.may_have_approval({"labels": [
+            *base, {"name": "agent:ready"}, {"name": "agent:paused"}], "reactions": {"rocket": 1}}))
+        pending = dict(status="pending", issue=7)
+        with patch.object(gh, "dispatch"), patch.object(gh, "read_state",
+                                                       return_value=(pending, None)), \
+                patch.object(gh.gh_issues, "run") as run:
+            self.assertEqual(gh.handle(self.api, "select-issue", {}), pending)
+            run.assert_not_called()
+
     def test_lock_before_selection_and_first_eligible_only(self):
         seen = []
 
