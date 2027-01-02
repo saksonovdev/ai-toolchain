@@ -37,7 +37,8 @@ class Fixture:
         self.approvers = []
         self.issue = {
             "number": 7, "id": 70, "node_id": "I_7", "state": "open", "title": "Issue", "body": None,
-            "user": OWNER, "labels": [], "reactions": {"total_count": 0}, "comments": 0,
+            "user": OWNER, "labels": [], "milestone": None,
+            "reactions": {"total_count": 0}, "comments": 0,
         }
         self.links = {"nodes": [], "totalCount": 0, "pageInfo": {"hasNextPage": False}}
         self.graph = {"data": {"repository": {
@@ -45,7 +46,12 @@ class Fixture:
         }}}
         self.resources = {
             ISSUE: self.issue, ISSUE + "/timeline": [], ISSUE + "/comments": [],
-            ISSUE + "/reactions": [], ROOT + "/issues?state=open": [
+            ISSUE + "/reactions": [],
+            ROOT + "/milestones?state=open": [
+                {"number": 1, "title": "v0.1.0", "state": "open"},
+                {"number": 2, "title": "v0.2.0", "state": "open"},
+            ],
+            ROOT + "/issues?state=open": [
                 self.issue, {"pull_request": {}}, {"state": "closed"},
             ],
             ROOT + "/collaborators/example/permission": {"user": OWNER, "permission": "admin"},
