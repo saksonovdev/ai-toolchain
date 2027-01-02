@@ -47,6 +47,18 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(recovery.check("main", read), "ok")
             self.assertEqual(len(errors.getvalue().splitlines()), 2)
 
+    def test_confirmed_rate_limit_uses_server_deadline(self):
+        from gh_api import RateLimited
+        read = Mock(side_effect=[RateLimited("лимит", self.now.return_value + 120), "ok"])
+        result = recovery.check("scheduler", read)
+        self.assertEqual(result, dict(status="waiting", errors=1,
+                                      until=self.now.return_value + 120))
+        self.now.return_value += 119
+        self.assertEqual(recovery.check("scheduler", read), result)
+        self.assertEqual(read.call_count, 1)
+        self.now.return_value += 1
+        self.assertEqual(recovery.check("scheduler", read), "ok")
+
     def test_independent_locks_and_closed_list(self):
         read = Mock(side_effect=TemporaryFailure("лимит", 5000))
         with ws.Store("availability-main").locked():

@@ -21,6 +21,7 @@ import gh_budget
 import gh_runtime as gh
 import recovery
 import reconciliation
+import scheduling
 from gh_issues import require
 from local_config import Failure, Store, VersionChanged, git, version
 
@@ -29,6 +30,8 @@ REPO = "saksonovdev/ai-toolchain"
 REPO_ID = 1483171763
 OWNER = 226251363
 NAME = "ai-toolchain:implement-issue"
+WAKE_NAME = NAME + ":wake"
+WAKE_TRIGGER = ("at",)
 ROLES = ("Scheduler", "PlanAgent", "ReleaseAgent")
 DISPLAY = {"Scheduler": "SchedulerAgent · основная очередь",
            "MaintenanceScheduler": "SchedulerAgent · обслуживание",
@@ -219,7 +222,8 @@ def session_plan(state):
     if "timer" in state:
         timer(state)
     else:
-        require(not any(a["name"] == NAME and a["status"] != "done" for a in oc("get", AUTOMATION)),
+        require(not any(a["name"] in (NAME, WAKE_NAME) and a["status"] != "done"
+                        for a in oc("get", AUTOMATION)),
                 "Таймер вне манифеста. Сверьте привязку до настройки.")
     return rename
 
@@ -385,8 +389,48 @@ def b2_action(item, current):
     return hashlib.sha256(source.encode()).hexdigest() == B2_CHECK_SHA256
 
 
+def action_valid(item, current, legacy, previous, b2, old_current):
+    return (legacy or previous or b2 or old_current == item["action"]
+            or item["action"] == current)
+
+
+def wake_trigger_matches(actual, expected):
+    return (isinstance(actual, dict) and isinstance(expected, dict)
+            and actual.get("type") == "at" and actual.get("at") == expected.get("at")
+            and set(actual) <= {"type", "at", "tz"}
+            and (actual.get("tz") is None or isinstance(actual.get("tz"), str)))
+
+
+def validate_wake(state, entries, current, legacy, previous, b2, old_current):
+    wake = state.get("wake")
+    if wake is None:
+        require(not entries, "Таймер пробуждения вне манифеста. Сверьте OpenCode Automations.")
+        return None
+    iso = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+    require(isinstance(wake, dict) and set(wake) == {"id", "due", "reason", "status", "trigger"}
+            and isinstance(wake["id"], str) and re.fullmatch(r"aut_[A-Za-z0-9]+", wake["id"])
+            and (wake["due"] is None or type(wake["due"]) is int and wake["due"] > 0)
+            and (wake["reason"] is None or isinstance(wake["reason"], str)
+                 and re.fullmatch(r"[a-z][a-z0-9_-]{1,40}", wake["reason"]))
+            and wake["status"] in ("active", "paused", "done")
+            and isinstance(wake["trigger"], dict) and set(wake["trigger"]) == {"type", "at"}
+            and wake["trigger"]["type"] == "at" and isinstance(wake["trigger"]["at"], str)
+            and re.fullmatch(iso, wake["trigger"]["at"]),
+            "Повреждена запись таймера пробуждения Scheduler.")
+    require(len(entries) == 1 and entries[0]["id"] == wake["id"]
+            and entries[0]["status"] in ("active", "paused", "done")
+            and entries[0]["sessionID"] == state.get("Scheduler")
+            and entries[0]["directory"] == str(ROOT)
+            and wake_trigger_matches(entries[0].get("trigger"), wake["trigger"])
+            and action_valid(entries[0], current, legacy, previous, b2, old_current),
+            "Изменились каталог, сессия или команда таймера пробуждения.")
+    wake["status"] = entries[0]["status"]
+    return entries[0]
+
+
 def timer(state, create=False):
-    entries = [a for a in oc("get", AUTOMATION) if a["name"] == NAME and a["status"] != "done"]
+    all_entries = oc("get", AUTOMATION)
+    entries = [a for a in all_entries if a["name"] == NAME and a["status"] != "done"]
     if create and not entries and "timer" not in state:
         entries = [oc("post", AUTOMATION, {"sessionID": state["Scheduler"], "directory": str(ROOT),
                                          "name": NAME, "trigger": TRIGGER, "action": action(),
@@ -404,8 +448,11 @@ def timer(state, create=False):
     b2 = b2_action(item["action"], current) or (old_current and b2_action(item["action"], old_current))
     require(item["id"] == state.get("timer") and item["sessionID"] == state["Scheduler"]
             and item["directory"] == str(ROOT)
-            and (legacy or previous or b2 or old_current == item["action"] or item["action"] == current)
+            and action_valid(item, current, legacy, previous, b2, old_current)
             and item["trigger"] == TRIGGER, "Изменились каталог, сессия или команда таймера.")
+    wakes = [a for a in all_entries if a["name"] == WAKE_NAME]
+    require(len(wakes) <= 1, "Нужен не более чем один таймер пробуждения. Сверьте OpenCode Automations.")
+    validate_wake(state, wakes, current, legacy, previous, b2, old_current)
     if legacy or previous:
         print("Обновите действие таймера по docs/WORKSPACE.md: прежняя проверка main использует анонимный запрос.",
               file=sys.stderr)
@@ -416,7 +463,6 @@ def timer(state, create=False):
         print("Обновите действие таймера по docs/WORKSPACE.md: прежний интерпретатор проверки main не читает Keychain.",
               file=sys.stderr)
     return item
-
 
 def pending(lane=flow.PRIMARY, *, suspended=None):
     attempt, manifest = flow.read_state(flow.dispatch(lane), REPO_ID, suspended=suspended)
@@ -691,8 +737,11 @@ def automation_status(store, sha=None):
         except VersionChanged:
             continue
         if version(previous) == version(current):
-            public = {k: v for k, v in state.items() if k != "observations"}
-            return {**public, **details, "status": item["status"], "attempt": attempt or "idle"}
+            public = {k: v for k, v in state.items()
+                      if k not in ("observations", "lane_schedules")}
+            schedule = state.get("schedule") or {"last_wake": None, "next_check": None}
+            return {**public, **details, **schedule_fields(schedule), "schedule": schedule,
+                    "status": item["status"], "attempt": attempt or "idle"}
     raise Failure("Состояние workspace менялось во время проверки. Повторите чтение статуса.")
 
 
@@ -717,6 +766,145 @@ def enable_maintenance(state, save):
         if owner is None:
             flow.save(store, lock, previous, {"idle": True})
     sessions(state, save, ("MaintenanceScheduler",))
+
+
+def positive_issue(value):
+    return type(value) is int and value > 0
+
+
+def iso_time(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(seconds)))
+
+
+def fallback_next_seconds(item, now):
+    value = item.get("nextDueAt") if isinstance(item, dict) else None
+    if type(value) is int and value > 0:
+        return max(now, (value + 999) // 1000)
+    return now + scheduling.FALLBACK_INTERVAL
+
+
+def pause_wake(state, require_paused=True):
+    wake = state.get("wake")
+    if not isinstance(wake, dict) or wake.get("status") != "active":
+        return False
+    entry = oc("post", AUTOMATION + "/" + wake["id"] + "/pause")
+    require(isinstance(entry, dict) and entry.get("id") == wake["id"]
+            and entry.get("status") == "paused"
+            and entry.get("sessionID") == state.get("Scheduler")
+            and entry.get("directory") == str(ROOT),
+            "Не удалось приостановить таймер пробуждения Scheduler.")
+    wake["status"] = "paused"
+    wake["due"] = None
+    wake["reason"] = None
+    return True
+
+
+def resume_wake(state):
+    wake = state.get("wake")
+    if not isinstance(wake, dict) or wake.get("status") != "paused":
+        return False
+    entry = oc("post", AUTOMATION + "/" + wake["id"] + "/resume")
+    require(isinstance(entry, dict) and entry.get("id") == wake["id"]
+            and entry.get("status") == "active"
+            and wake_trigger_matches(entry.get("trigger"), wake["trigger"])
+            and entry.get("sessionID") == state.get("Scheduler")
+            and entry.get("directory") == str(ROOT),
+            "Не удалось возобновить таймер пробуждения Scheduler.")
+    wake["status"] = "active"
+    return True
+
+
+def sync_wake(state, next_check):
+    """Создаёт или переиспользует единственный таймер пробуждения до срока."""
+    want = (state.get("enabled") is True and isinstance(next_check, dict)
+            and next_check.get("source") == "wake" and type(next_check.get("at")) is int
+            and next_check["at"] > 0)
+    if not want:
+        pause_wake(state)
+        wake = state.get("wake")
+        if isinstance(wake, dict) and wake.get("status") in ("done", "paused"):
+            wake["due"] = None
+            wake["reason"] = None
+        return False
+    due = next_check["at"]
+    reason = next_check["reason"]
+    trigger = {"type": "at", "at": iso_time(due)}
+    wake = state.get("wake")
+    if wake is None:
+        entry = oc("post", AUTOMATION, {
+            "sessionID": state["Scheduler"], "directory": str(ROOT), "name": WAKE_NAME,
+            "trigger": trigger, "action": action(), "timeout": "3 minutes"})
+        require(isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                and re.fullmatch(r"aut_[A-Za-z0-9]+", entry["id"])
+                and entry.get("status") == "active"
+                and wake_trigger_matches(entry.get("trigger"), trigger)
+                and entry.get("sessionID") == state.get("Scheduler")
+                and entry.get("directory") == str(ROOT) and entry.get("action") == action(),
+                "Не удалось создать таймер пробуждения Scheduler.")
+        state["wake"] = {"id": entry["id"], "due": due, "reason": reason,
+                         "status": "active", "trigger": trigger}
+        return True
+    require(isinstance(wake, dict) and isinstance(wake.get("id"), str),
+            "Повреждена запись таймера пробуждения Scheduler.")
+    if (wake.get("status") == "active" and wake_trigger_matches(trigger, wake.get("trigger"))
+            and wake.get("due") == due):
+        wake["reason"] = reason
+        return False
+    path = AUTOMATION + "/" + wake["id"]
+    entry = oc("patch", path, {"trigger": trigger})
+    require(isinstance(entry, dict) and entry.get("id") == wake["id"]
+            and wake_trigger_matches(entry.get("trigger"), trigger)
+            and entry.get("sessionID") == state.get("Scheduler")
+            and entry.get("directory") == str(ROOT),
+            "Не удалось перенести таймер пробуждения Scheduler.")
+    status = entry.get("status")
+    if status == "paused":
+        entry = oc("post", path + "/resume")
+        require(isinstance(entry, dict) and entry.get("id") == wake["id"]
+                and wake_trigger_matches(entry.get("trigger"), trigger)
+                and entry.get("status") == "active"
+                and entry.get("sessionID") == state.get("Scheduler")
+                and entry.get("directory") == str(ROOT),
+                "Не удалось возобновить таймер пробуждения Scheduler.")
+        status = "active"
+    require(status == "active", "Таймер пробуждения Scheduler не активирован.")
+    state["wake"] = {"id": wake["id"], "due": due, "reason": reason,
+                     "status": "active", "trigger": trigger}
+    return True
+
+
+def apply_schedule(state, item, lane, start, plan_data, now):
+    fallback_next = fallback_next_seconds(item, now)
+    previous = state.get("lane_schedules")
+    if not isinstance(previous, dict):
+        previous = {}
+    other = [(row["due"], row["reason"]) for name, row in previous.items()
+             if name != lane and isinstance(row, dict)
+             and type(row.get("due")) is int and isinstance(row.get("reason"), str)]
+    finished = scheduling.finish_tick(start, plan_data, now=now, fallback_next=fallback_next,
+                                      extra_candidates=other, root=Path.cwd())
+    if plan_data.get("due") is None:
+        previous.pop(lane, None)
+    else:
+        previous[lane] = {"due": int(plan_data["due"]), "reason": plan_data["reason"]}
+    state["lane_schedules"] = previous
+    last_wake = {"at": start["at"], "reason": start["reason"], "detail": start["detail"],
+                 "seq": start["seq"], "kinds": start["kinds"]}
+    schedule = {"last_wake": last_wake, "next_check": finished["next_check"]}
+    try:
+        sync_wake(state, finished["next_check"])
+    except Failure:
+        print("Scheduler: таймер пробуждения недоступен; действует резервный таймер.",
+              file=sys.stderr)
+        schedule["wake_error"] = True
+    state["schedule"] = schedule
+    return finished, schedule
+
+
+def schedule_fields(schedule):
+    last = (schedule or {}).get("last_wake") or {}
+    return {"wake_reason": last.get("reason"), "wake_detail": last.get("detail"),
+            "next_check": (schedule or {}).get("next_check")}
 
 
 def configure(command, client, sha, lane=flow.PRIMARY):
@@ -752,6 +940,9 @@ def configure(command, client, sha, lane=flow.PRIMARY):
         path = AUTOMATION + "/" + item["id"]
         if command == "stop" and item["status"] == "active":
             item = oc("post", path + "/pause")
+        if command == "stop":
+            if pause_wake(state):
+                save()
         if command == "start":
             require(not pending() and not ("MaintenanceScheduler" in state and pending(flow.MAINTENANCE))
                     and not client.pages(f"/repos/{REPO}/pulls?state=open"),
@@ -761,6 +952,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
                 item = oc("post", path + "/resume")
             require(item["status"] == "active")
             state["enabled"] = True
+            if resume_wake(state):
+                save()
         if command in ("tick", "run", "preflight"):
             flow.check_journals(state)
             require(item["status"] == "active" and sending not in state,
@@ -775,6 +968,8 @@ def configure(command, client, sha, lane=flow.PRIMARY):
                         "Запуск запрещён или уже есть попытка.")
                 return state
             before = pending(lane)
+            now = int(time.time())
+            start = scheduling.begin_tick(now, root=Path.cwd()) if state["enabled"] else None
             try:
                 result = tick(client, state, sha, save, lane)
             except gh_budget.ObservationDeferred as exc:
@@ -790,7 +985,16 @@ def configure(command, client, sha, lane=flow.PRIMARY):
             if cache or "observations" in state:
                 state.setdefault("observations", {})[lane] = cache
                 save()
-            return {"status": result, "step": result, "sha": sha, **observed}
+            schedule = None
+            if start is not None and state["enabled"]:
+                now_end = int(time.time())
+                previous_failures = scheduling.load_state(Path.cwd())["provider_failures"]
+                plan_data = scheduling.plan(now_end, result=result, observed=observed,
+                                            provider_failures=previous_failures)
+                _, schedule = apply_schedule(state, item, lane, start, plan_data, now_end)
+                save()
+            return {"status": result, "step": result, "sha": sha, **observed,
+                    **schedule_fields(schedule)}
         if command in ("start", "monitor"):
             save()
         return {**state, "status": item["status"], "attempt": pending() or "idle"}
@@ -801,11 +1005,44 @@ def confirm(message, expected):
             "Операция не подтверждена.")
 
 
+def schedule_waiting(lane, result, sha):
+    store = Store("workspace")
+    try:
+        with store.locked() as lock:
+            state, previous = workspace_snapshot(store)
+
+            def save():
+                nonlocal previous
+                flow.save(store, lock, previous, state)
+                previous = store.snapshot()[1]
+
+            if not state["enabled"]:
+                return result
+            item = timer(state)
+            now = int(time.time())
+            start = scheduling.begin_tick(now, root=Path.cwd())
+            plan_data = scheduling.plan(
+                now, result="waiting", observed=result,
+                waiting_until=result.get("until"),
+                provider_failures=scheduling.load_state(Path.cwd())["provider_failures"])
+            _, schedule = apply_schedule(state, item, lane, start, plan_data, now)
+            save()
+            output = dict(result)
+            output.update(schedule_fields(schedule))
+            return output
+    except Failure:
+        print("Scheduler: не удалось сохранить срок следующей сверки; действует резервный таймер.",
+              file=sys.stderr)
+        return result
+
+
 def tick_queues(cfg, record, sha):
     def run(lane, name):
         result = recovery.check(name, lambda: online("tick", cfg, record, sha, lane))
-        if result.get("status") == "waiting" and "scheduler" not in result:
-            result.update(step="waiting", **diagnostics.observe(None, oc, "failed"))
+        if result.get("status") == "waiting":
+            if "scheduler" not in result:
+                result.update(step="waiting", **diagnostics.observe(None, oc, "failed"))
+            result = schedule_waiting(lane, result, sha)
         return result
 
     state, _ = workspace_snapshot(Store("workspace"))
@@ -872,7 +1109,9 @@ def main(command, lane=flow.PRIMARY):
     if command == "tick":
         print("Timer: начало такта Scheduler.", file=sys.stderr)
         gh.ensure_audit_refresh(cfg, record)
-        return tick_queues(cfg, record, sha)
+        result = tick_queues(cfg, record, sha)
+        scheduling.kick(Path.cwd())
+        return result
     if command == "run" and os.environ.get("RETRY"):
         expected = os.environ["RETRY"]
         require(flow.hex_id(expected, 32))
@@ -912,8 +1151,10 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
     state = configure(command, client, sha, lane)
     if command == "run":
         expected = os.environ.get("RETRY", "")
+        attempt_ref = {}
 
         def preflight(attempt):
+            attempt_ref.update(attempt)
             view = flow.gh_issues.run(client, "issue", {"issue": attempt["issue"]})
             require(view["snapshot"] == attempt["snapshot"] and view["issue"]["id"] == attempt["issue_id"]
                     and flow.route(view["issue"]) == lane)
@@ -924,10 +1165,30 @@ def online(command, cfg, record, sha, lane=flow.PRIMARY):
                     and binding() == (cfg, record))
             return lambda saved: launch(saved, cfg, reuse=bool(expected), issue=view["issue"])
 
-        return flow.handle(client, "implement-issue", {}, preflight=preflight,
-                           refresh=lambda: api(cfg, record, required={"checks": "read"}),
-                           confirm_result=reconciliation.confirm_merge, lane=lane,
-                           retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
+        def worker_issue():
+            if positive_issue(attempt_ref.get("issue")):
+                return attempt_ref["issue"]
+            try:
+                attempt = pending(lane)
+            except Failure:
+                return None
+            return attempt["issue"] if attempt else None
+
+        try:
+            response = flow.handle(client, "implement-issue", {}, preflight=preflight,
+                                   refresh=lambda: api(cfg, record, required={"checks": "read"}),
+                                   confirm_result=reconciliation.confirm_merge, lane=lane,
+                                   retry=(lambda c, a: retry_issue(c, a, expected)) if expected else None)
+        except BaseException:
+            issue = worker_issue()
+            if issue:
+                scheduling.emit_safe("agent-finished", issue=issue, source="worker",
+                                     root=Path.cwd())
+            raise
+        issue = worker_issue()
+        if issue:
+            scheduling.emit_safe("agent-finished", issue=issue, source="worker", root=Path.cwd())
+        return response
     return state
 
 
